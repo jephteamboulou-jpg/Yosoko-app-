@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", "Noto Sans JP", sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans JP", sans-serif;
+  --font-jp: "Noto Sans JP", "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-obsidian: #08060E;
+  --color-indigo-night: #110D1B;
+  --color-plum-surface: #181326;
+  --color-plum-elevated: #211A33;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #08060E;
+    color: #F5F2FA;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Subtle Japanese Seigaiha wave lattice background texture */
+.bg-seigaiha {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='32' viewBox='0 0 64 32'%3E%3Cg fill='none' stroke='%23a78bfa' stroke-opacity='0.055' stroke-width='1'%3E%3Cpath d='M0 32c0-17.673 14.327-32 32-32s32 14.327 32 32M8 32c0-13.255 10.745-24 24-24s24 10.745 24 24M16 32c0-8.837 7.163-16 16-16s16 7.163 16 16M24 32c0-4.418 3.582-8 8-8s8 3.582 8 8'/%3E%3Cpath d='M-32 16c0-17.673 14.327-32 32-32S32-1.673 32 16M-24 16c0-13.255 10.745-24 24-24s24 10.745 24 24M-16 16c0-8.837 7.163-16 16-16s16 7.163 16 16M-8 16c0-4.418 3.582-8 8-8s8 3.582 8 8'/%3E%3Cpath d='M32 16c0-17.673 14.327-32 32-32s32 14.327 32 32M40 16c0-13.255 10.745-24 24-24s24 10.745 24 24M48 16c0-8.837 7.163-16 16-16s16 7.163 16 16M56 16c0-4.418 3.582-8 8-8s8 3.582 8 8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Subtle Asanoha (hemp leaf) geometric motif for shrine headers */
+.bg-asanoha {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Cg stroke='%23f472b6' stroke-opacity='0.06' stroke-width='0.8' fill='none'%3E%3Cpath d='M24 0v48M0 24h48M0 0l48 48M48 0L0 48M24 0l24 24-24 24L0 24z'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Hide scrollbars cleanly for horizontal carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
