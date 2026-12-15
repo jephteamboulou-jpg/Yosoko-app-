@@ -10,7 +10,7 @@ create table if not exists public.profiles (
 
 create table if not exists public.portals (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references auth.users (id) on delete restrict,
+  creator_id uuid not null references auth.users (id) on delete restrict,
   name text not null,
   work_title text not null,
   format text not null check (format in ('Anime', 'Manga', 'Webtoon', 'Light Novel')),
@@ -26,7 +26,7 @@ create table if not exists public.portals (
 create table if not exists public.portal_members (
   portal_id uuid not null references public.portals (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
-  role text not null default 'Membre' check (role in ('Créateur', 'Administrateur', 'Modérateur', 'Membre')),
+  role text not null default 'member' check (role in ('creator', 'admin', 'moderator', 'member')),
   joined_at timestamptz not null default now(),
   primary key (portal_id, user_id)
 );
@@ -180,12 +180,58 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
   select exists (
-    select 1 from public.portal_members
-    where portal_id = p_portal_id and user_id = auth.uid()
-      and role in ('Créateur', 'Administrateur', 'Modérateur')
+    select 1
+    from public.portals p
+    where p.id = p_portal_id
+      and (
+        p.creator_id = auth.uid()
+        or exists (
+          select 1
+          from public.portal_members m
+          where m.portal_id = p.id
+            and m.user_id = auth.uid()
+            and m.role in ('admin', 'moderator')
+        )
+      )
+  );
+$$;
+
+create or replace function public.can_delete_portal_member(
+  p_portal_id uuid,
+  p_target_user_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, public
+as $$
+  select exists (
+    select 1
+    from public.portals p
+    join public.portal_members target
+      on target.portal_id = p.id
+     and target.user_id = p_target_user_id
+    where p.id = p_portal_id
+      and p_target_user_id <> p.creator_id
+      and target.role <> 'creator'
+      and (
+        p.creator_id = auth.uid()
+        or p_target_user_id = auth.uid()
+        or (
+          target.role = 'member'
+          and exists (
+            select 1
+            from public.portal_members actor
+            where actor.portal_id = p.id
+              and actor.user_id = auth.uid()
+              and actor.role in ('admin', 'moderator')
+          )
+        )
+      )
   );
 $$;
 
@@ -198,7 +244,7 @@ create or replace function public.award_portal_xp(
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   inserted_id bigint;
@@ -245,18 +291,55 @@ create or replace function public.set_portal_member_role(p_portal_id uuid, p_use
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
+declare
+  portal_creator_id uuid;
+  actor_role text;
+  target_role text;
 begin
-  if auth.uid() is null or not public.is_portal_manager(p_portal_id) then
-    raise exception 'Portal manager required' using errcode = '42501';
+  if auth.uid() is null then
+    raise exception 'Authentication required' using errcode = '42501';
   end if;
-  if p_role not in ('Administrateur', 'Modérateur', 'Membre') then
+  if p_role is null or p_role not in ('admin', 'moderator', 'member') then
     raise exception 'Invalid member role';
   end if;
+
+  select p.creator_id, actor.role
+  into portal_creator_id, actor_role
+  from public.portals p
+  left join public.portal_members actor
+    on actor.portal_id = p.id and actor.user_id = auth.uid()
+  where p.id = p_portal_id;
+  if not found then raise exception 'Portal not found'; end if;
+  if auth.uid() <> portal_creator_id
+     and coalesce(actor_role, '') not in ('admin', 'moderator') then
+    raise exception 'Portal manager required' using errcode = '42501';
+  end if;
+  if p_user_id is null or p_user_id = portal_creator_id then
+    raise exception 'The portal creator role cannot be changed' using errcode = '42501';
+  end if;
+
+  select role into target_role
+  from public.portal_members
+  where portal_id = p_portal_id and user_id = p_user_id
+  for update;
+  if not found then raise exception 'Portal member not found'; end if;
+  if target_role = 'creator' then
+    raise exception 'The portal creator role cannot be changed' using errcode = '42501';
+  end if;
+  if p_user_id = auth.uid()
+     and p_role in ('admin', 'moderator')
+     and auth.uid() <> portal_creator_id then
+    raise exception 'Users cannot assign themselves a privileged role' using errcode = '42501';
+  end if;
+  if auth.uid() <> portal_creator_id
+     and (target_role <> 'member' or p_role <> 'member') then
+    raise exception 'Only the portal creator can manage privileged roles' using errcode = '42501';
+  end if;
+
   update public.portal_members set role = p_role
-  where portal_id = p_portal_id and user_id = p_user_id and role <> 'Créateur';
-  if not found then raise exception 'Portal member not found or cannot be changed'; end if;
+  where portal_id = p_portal_id and user_id = p_user_id;
 end;
 $$;
 
@@ -272,17 +355,17 @@ create or replace function public.create_portal(
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   new_portal_id uuid;
 begin
   if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
-  insert into public.portals (owner_id, name, work_title, format, description, banner_url, accent)
+  insert into public.portals (creator_id, name, work_title, format, description, banner_url, accent)
   values (auth.uid(), trim(p_name), trim(p_work_title), p_format, trim(p_description), p_banner_url, p_accent)
   returning id into new_portal_id;
   insert into public.portal_members (portal_id, user_id, role)
-  values (new_portal_id, auth.uid(), 'Créateur');
+  values (new_portal_id, auth.uid(), 'creator');
   if nullif(trim(p_first_rule), '') is not null then
     insert into public.portal_rules (portal_id, body) values (new_portal_id, trim(p_first_rule));
   end if;
@@ -306,7 +389,7 @@ create or replace function public.create_post(
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   new_post_id uuid;
@@ -329,7 +412,7 @@ create or replace function public.toggle_post_reaction(p_post_id uuid, p_reactio
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   reaction_removed boolean;
@@ -365,7 +448,7 @@ create or replace function public.toggle_comment_reaction(p_comment_id uuid)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 begin
   if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
@@ -381,7 +464,7 @@ create or replace function public.create_comment(p_post_id uuid, p_parent_commen
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   new_comment_id uuid;
@@ -411,7 +494,7 @@ create or replace function public.vote_post_poll(p_poll_id uuid, p_option_id uui
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 begin
   if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
@@ -429,15 +512,21 @@ create or replace function public.toggle_portal_membership(p_portal_id uuid)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
+declare
+  portal_creator_id uuid;
 begin
   if auth.uid() is null then raise exception 'Authentication required' using errcode = '42501'; end if;
   perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || ':' || p_portal_id::text || ':membership', 0));
+  select creator_id into portal_creator_id
+  from public.portals
+  where id = p_portal_id;
+  if not found then raise exception 'Portal not found'; end if;
+  if portal_creator_id = auth.uid() then
+    raise exception 'Portal creator cannot leave' using errcode = '42501';
+  end if;
   if exists (select 1 from public.portal_members where portal_id = p_portal_id and user_id = auth.uid()) then
-    if exists (select 1 from public.portal_members where portal_id = p_portal_id and user_id = auth.uid() and role = 'Créateur') then
-      raise exception 'Portal creator cannot leave';
-    end if;
     delete from public.portal_members where portal_id = p_portal_id and user_id = auth.uid();
     return false;
   end if;
@@ -450,7 +539,7 @@ create or replace function public.toggle_event_participation(p_event_id uuid)
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   target_portal uuid;
@@ -473,7 +562,7 @@ create or replace function public.vote_portal_poll(p_poll_id uuid, p_option_id u
 returns boolean
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   target_portal uuid;
@@ -502,7 +591,7 @@ create or replace function public.create_portal_event(
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare new_event_id uuid;
 begin
@@ -524,7 +613,7 @@ create or replace function public.create_portal_poll(
 returns uuid
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare new_poll_id uuid;
 begin
@@ -545,7 +634,7 @@ create or replace function public.update_portal_info(p_portal_id uuid, p_name te
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 begin
   if auth.uid() is null or not public.is_portal_manager(p_portal_id) then
@@ -582,9 +671,8 @@ create policy "Users update their own profile" on public.profiles for update to 
 
 create policy "Portals are publicly readable" on public.portals for select to authenticated using (true);
 create policy "Members are publicly readable" on public.portal_members for select to authenticated using (true);
-create policy "Managers delete portal members" on public.portal_members for delete to authenticated using (
-  role <> 'Créateur' and (public.is_portal_manager(portal_id) or user_id = auth.uid())
-);
+create policy "Managers delete portal members" on public.portal_members for delete to authenticated
+using (public.can_delete_portal_member(portal_id, user_id));
 create policy "Rules are publicly readable" on public.portal_rules for select to authenticated using (true);
 create policy "Managers manage portal rules" on public.portal_rules for all to authenticated using (public.is_portal_manager(portal_id)) with check (public.is_portal_manager(portal_id));
 
@@ -613,6 +701,7 @@ create policy "XP history is visible to its member" on public.portal_xp_events f
 
 revoke all on function public.award_portal_xp(uuid, uuid, text, integer) from public, anon, authenticated;
 revoke all on function public.is_portal_manager(uuid) from public, anon;
+revoke all on function public.can_delete_portal_member(uuid, uuid) from public, anon;
 revoke all on function public.create_portal(text, text, text, text, text, text, text) from public, anon;
 revoke all on function public.create_post(text, text, text, text, uuid, integer, boolean, text, text, text) from public, anon;
 revoke all on function public.toggle_post_reaction(uuid, text, text) from public, anon;
@@ -640,6 +729,7 @@ grant execute on function public.create_portal_poll(uuid, text, text, text) to a
 grant execute on function public.update_portal_info(uuid, text, text) to authenticated;
 grant execute on function public.set_portal_member_role(uuid, uuid, text) to authenticated;
 grant execute on function public.is_portal_manager(uuid) to authenticated;
+grant execute on function public.can_delete_portal_member(uuid, uuid) to authenticated;
 
 grant select on public.profiles, public.portals, public.portal_members, public.portal_rules,
   public.posts, public.post_reactions, public.post_favorites, public.comments,
@@ -647,6 +737,7 @@ grant select on public.profiles, public.portals, public.portal_members, public.p
   public.portal_events, public.portal_event_participations, public.portal_polls,
   public.portal_poll_options, public.portal_poll_votes, public.portal_xp_events
 to authenticated;
+grant delete on public.portal_members to authenticated;
 grant insert, update, delete on public.profiles,
   public.portal_rules, public.posts, public.post_favorites, public.comments,
   public.portal_events

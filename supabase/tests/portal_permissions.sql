@@ -6,10 +6,11 @@ insert into auth.users (id, email) values
   ('10000000-0000-0000-0000-000000000003', 'moderator@security-test.invalid'),
   ('10000000-0000-0000-0000-000000000004', 'other-moderator@security-test.invalid'),
   ('10000000-0000-0000-0000-000000000005', 'member@security-test.invalid'),
-  ('10000000-0000-0000-0000-000000000006', 'other-member@security-test.invalid');
+  ('10000000-0000-0000-0000-000000000006', 'other-member@security-test.invalid'),
+  ('10000000-0000-0000-0000-000000000007', 'third-member@security-test.invalid');
 
 insert into public.portals (
-  id, owner_id, name, work_title, format, description
+  id, creator_id, name, work_title, format, description
 ) values (
   '20000000-0000-0000-0000-000000000001',
   '10000000-0000-0000-0000-000000000001',
@@ -26,12 +27,13 @@ insert into public.posts (
 );
 
 insert into public.portal_members (portal_id, user_id, role) values
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'Créateur'),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'Administrateur'),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000003', 'Modérateur'),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'Modérateur'),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000005', 'Membre'),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'Membre');
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'creator'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'admin'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000003', 'moderator'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'moderator'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000005', 'member'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'member'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000007', 'member');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000005', true);
@@ -42,12 +44,26 @@ begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000005',
-      'Administrateur'
+      'admin'
     );
   exception when insufficient_privilege then
     return;
   end;
   raise exception 'A member was able to assign themselves administrator';
+end;
+$$;
+
+do $$
+begin
+  begin
+    update public.portal_members
+    set role = 'admin'
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000005';
+  exception when insufficient_privilege then
+    return;
+  end;
+  raise exception 'A member was able to update portal_members directly';
 end;
 $$;
 
@@ -158,17 +174,31 @@ begin
   end if;
 
   begin
+    update public.portal_members
+    set role = 'admin'
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000007';
+  exception when insufficient_privilege then
+    null;
+  end;
+  if (select role from public.portal_members
+      where portal_id = '20000000-0000-0000-0000-000000000001'
+        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
+    raise exception 'A moderator was able to update portal_members directly';
+  end if;
+
+  begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000006',
-      'Administrateur'
+      '10000000-0000-0000-0000-000000000007',
+      'admin'
     );
   exception when insufficient_privilege then
     null;
   end;
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'Membre' then
+        and user_id = '10000000-0000-0000-0000-000000000006') <> 'member' then
     raise exception 'A moderator was able to promote a member to administrator';
   end if;
 
@@ -176,14 +206,14 @@ begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000006',
-      'Modérateur'
+      'moderator'
     );
-  exception when others then
+  exception when insufficient_privilege then
     null;
   end;
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'Membre' then
+        and user_id = '10000000-0000-0000-0000-000000000006') <> 'member' then
     raise exception 'A moderator was able to promote a member to moderator';
   end if;
 
@@ -191,14 +221,14 @@ begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000004',
-      'Membre'
+      'member'
     );
   exception when insufficient_privilege then
     null;
   end;
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000004') <> 'Modérateur' then
+        and user_id = '10000000-0000-0000-0000-000000000004') <> 'moderator' then
     raise exception 'A moderator was able to change another moderator role';
   end if;
 
@@ -206,14 +236,14 @@ begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000001',
-      'Membre'
+      'member'
     );
   exception when insufficient_privilege then
     null;
   end;
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000001') <> 'Créateur' then
+        and user_id = '10000000-0000-0000-0000-000000000001') <> 'creator' then
     raise exception 'A moderator was able to change the creator role';
   end if;
 
@@ -224,9 +254,21 @@ begin
     select 1 from public.portal_members
     where portal_id = '20000000-0000-0000-0000-000000000001'
       and user_id = '10000000-0000-0000-0000-000000000004'
-      and role = 'Modérateur'
+      and role = 'moderator'
   ) then
     raise exception 'A moderator was able to remove another moderator';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000001';
+  if not exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000001'
+      and role = 'creator'
+  ) then
+    raise exception 'A moderator was able to remove the creator';
   end if;
 
   perform public.create_portal_event(
@@ -258,10 +300,26 @@ select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000001
 
 do $$
 begin
+  begin
+    perform public.toggle_portal_membership(
+      '20000000-0000-0000-0000-000000000001'
+    );
+  exception when insufficient_privilege then
+    null;
+  end;
+  if not exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000001'
+      and role = 'creator'
+  ) then
+    raise exception 'The creator was able to leave the portal';
+  end if;
+
   perform public.set_portal_member_role(
     '20000000-0000-0000-0000-000000000001',
     '10000000-0000-0000-0000-000000000006',
-    'Administrateur'
+    'admin'
   );
 end;
 $$;
@@ -273,15 +331,29 @@ select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000002
 do $$
 begin
   begin
+    update public.portal_members
+    set role = 'moderator'
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000007';
+  exception when insufficient_privilege then
+    null;
+  end;
+  if (select role from public.portal_members
+      where portal_id = '20000000-0000-0000-0000-000000000001'
+        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
+    raise exception 'An administrator was able to update portal_members directly';
+  end if;
+
+  begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000006',
-      'Administrateur'
+      '10000000-0000-0000-0000-000000000007',
+      'admin'
     );
   exception when insufficient_privilege then
     return;
   end;
-  raise exception 'An administrator was able to appoint another administrator';
+  raise exception 'An administrator was able to appoint an administrator';
 end;
 $$;
 
@@ -290,15 +362,15 @@ begin
   begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000006',
-      'Modérateur'
+      '10000000-0000-0000-0000-000000000007',
+      'moderator'
     );
   exception when insufficient_privilege then
     null;
   end;
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'Administrateur' then
+        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
     raise exception 'An administrator was able to change a role while attempting to appoint a moderator';
   end if;
 end;
@@ -310,14 +382,14 @@ begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000003',
-      'Membre'
+      'member'
     );
   exception when insufficient_privilege then
     null;
   end;
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000003') <> 'Modérateur' then
+        and user_id = '10000000-0000-0000-0000-000000000003') <> 'moderator' then
     raise exception 'An administrator was able to change a moderator';
   end if;
 end;
@@ -336,7 +408,7 @@ begin
     select 1 from public.portal_members
     where portal_id = '20000000-0000-0000-0000-000000000001'
       and user_id = '10000000-0000-0000-0000-000000000006'
-      and role = 'Administrateur'
+      and role = 'admin'
   ) then
     raise exception 'An administrator was able to remove another administrator';
   end if;
@@ -351,23 +423,45 @@ do $$
 begin
   perform public.set_portal_member_role(
     '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-000000000006',
-    'Membre'
+    '10000000-0000-0000-0000-000000000007',
+    'moderator'
   );
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'Membre' then
+        and user_id = '10000000-0000-0000-0000-000000000007') <> 'moderator' then
+    raise exception 'The creator could not appoint a moderator';
+  end if;
+
+  perform public.set_portal_member_role(
+    '20000000-0000-0000-0000-000000000001',
+    '10000000-0000-0000-0000-000000000007',
+    'member'
+  );
+  if (select role from public.portal_members
+      where portal_id = '20000000-0000-0000-0000-000000000001'
+        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
+    raise exception 'The creator could not remove moderator privileges';
+  end if;
+
+  perform public.set_portal_member_role(
+    '20000000-0000-0000-0000-000000000001',
+    '10000000-0000-0000-0000-000000000006',
+    'member'
+  );
+  if (select role from public.portal_members
+      where portal_id = '20000000-0000-0000-0000-000000000001'
+        and user_id = '10000000-0000-0000-0000-000000000006') <> 'member' then
     raise exception 'The creator could not remove administrator privileges';
   end if;
 
   perform public.set_portal_member_role(
     '20000000-0000-0000-0000-000000000001',
     '10000000-0000-0000-0000-000000000006',
-    'Administrateur'
+    'admin'
   );
   if (select role from public.portal_members
       where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'Administrateur' then
+        and user_id = '10000000-0000-0000-0000-000000000006') <> 'admin' then
     raise exception 'The creator could not appoint an administrator';
   end if;
 

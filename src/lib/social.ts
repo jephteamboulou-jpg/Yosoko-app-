@@ -36,6 +36,25 @@ const text = (value: unknown, fallback = '') => (typeof value === 'string' ? val
 const number = (value: unknown, fallback = 0) => (typeof value === 'number' ? value : fallback);
 const bool = (value: unknown) => value === true;
 
+function portalRoleFromDatabase(value: unknown): PortalRole {
+  switch (value) {
+    case 'creator': return 'Créateur';
+    case 'admin': return 'Administrateur';
+    case 'moderator': return 'Modérateur';
+    case 'member': return 'Membre';
+    default: throw new Error(`Rôle de Portail Supabase invalide : ${String(value)}`);
+  }
+}
+
+function portalRoleToDatabase(role: PortalRole): string {
+  switch (role) {
+    case 'Créateur': return 'creator';
+    case 'Administrateur': return 'admin';
+    case 'Modérateur': return 'moderator';
+    case 'Membre': return 'member';
+  }
+}
+
 export async function ensureProfile(
   userId: string,
   email: string | undefined,
@@ -166,7 +185,7 @@ export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[
 
   const mapMember = (member: Row): PortalMember => {
     const profile = profiles.get(text(member.user_id));
-    const role = text(member.role, 'Membre') as PortalRole;
+    const role = portalRoleFromDatabase(member.role);
     return {
       id: `${text(member.portal_id)}:${text(member.user_id)}`,
       name: text(profile?.display_name, 'Membre YŌKOSO'),
@@ -202,14 +221,14 @@ export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[
   const portalView: Portal[] = portals.map((portal) => {
     const portalId = text(portal.id);
     const portalMembers = members.filter((member) => member.portal_id === portalId);
-    const owner = profiles.get(text(portal.owner_id));
+    const creator = profiles.get(text(portal.creator_id));
     const mappedMembers = portalMembers.map(mapMember);
-    if (!mappedMembers.some((member) => member.handle === text(owner?.handle))) {
+    if (!mappedMembers.some((member) => member.handle === text(creator?.handle))) {
       mappedMembers.unshift({
-        id: `${portalId}:${text(portal.owner_id)}`,
-        name: text(owner?.display_name, 'Créateur'),
-        handle: text(owner?.handle, '@createur'),
-        avatar: text(owner?.avatar_url) || undefined,
+        id: `${portalId}:${text(portal.creator_id)}`,
+        name: text(creator?.display_name, 'Créateur'),
+        handle: text(creator?.handle, '@createur'),
+        avatar: text(creator?.avatar_url) || undefined,
         crestColor: 'violet',
         role: 'Créateur',
         joinedAgo: 'Créateur',
@@ -503,7 +522,7 @@ export async function deletePortalRule(portalId: string, body: string) {
 export async function updatePortalMemberRole(portalId: string, memberId: string, role: PortalRole) {
   const userId = memberId.slice(memberId.indexOf(':') + 1);
   const { error } = await client().rpc('set_portal_member_role', {
-    p_portal_id: portalId, p_user_id: userId, p_role: role,
+    p_portal_id: portalId, p_user_id: userId, p_role: portalRoleToDatabase(role),
   });
   if (error) throw new Error(error.message);
 }

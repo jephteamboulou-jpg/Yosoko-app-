@@ -101,6 +101,10 @@ export function PortalDetailView({
     currentMember?.role === 'Créateur' ||
     currentMember?.role === 'Administrateur' ||
     currentMember?.role === 'Modérateur';
+  const canManageAllRoles = currentMember?.role === 'Créateur';
+  const assignableRoles: PortalRole[] = canManageAllRoles
+    ? ASSIGNABLE_ROLES
+    : ['Membre'];
 
   const xpPct = Math.min(100, Math.round((portal.xp / Math.max(1, portal.nextLevelXp)) * 100));
 
@@ -574,21 +578,28 @@ export function PortalDetailView({
                     <span className="text-xs font-semibold text-pink-300">Créateur (Fondateur)</span>
                   ) : (
                     <div className="flex items-center gap-2">
-                      <select
-                        aria-label={`Rôle de ${member.name}`}
-                        value={member.role}
-                        onChange={(e) =>
-                          onChangeMemberRole(portal.id, member.id, e.target.value as PortalRole)
-                        }
-                        className="min-h-[40px] px-2.5 rounded-xl bg-[#181326] border border-white/[0.08] text-xs text-white focus:outline-none focus:border-violet-400"
-                      >
-                        {ASSIGNABLE_ROLES.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
-                      {member.handle !== currentUserHandle ? (
+                      {canManageAllRoles || member.role === 'Membre' ? (
+                        <select
+                          aria-label={`Rôle de ${member.name}`}
+                          value={member.role}
+                          onChange={(e) =>
+                            onChangeMemberRole(portal.id, member.id, e.target.value as PortalRole)
+                          }
+                          className="min-h-[40px] px-2.5 rounded-xl bg-[#181326] border border-white/[0.08] text-xs text-white focus:outline-none focus:border-violet-400"
+                        >
+                          {assignableRoles.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className={`text-xs font-semibold ${ROLE_STYLES[member.role]}`}>
+                          {member.role}
+                        </span>
+                      )}
+                      {member.handle !== currentUserHandle &&
+                      (canManageAllRoles || member.role === 'Membre') ? (
                         <button
                           type="button"
                           onClick={() => onRemoveMember(portal.id, member.id)}
