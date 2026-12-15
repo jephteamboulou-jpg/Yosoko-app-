@@ -93,6 +93,7 @@ export interface PortalEvent {
   description: string;
   participants: number;
   attending: boolean;
+  xpAwarded?: boolean;
 }
 
 export interface PortalPoll {

@@ -63,14 +63,6 @@ npm run preview
     │   └── supabase.ts
     ├── main.tsx
     ├── types.ts
-    ├── assets/
-    │   └── images/
-    │       ├── anime_shrine_banner_1797146871673.jpg
-    │       ├── avatar_creator_ren_1797146873089.jpg
-    │       ├── avatar_creator_sora_1797146872831.jpg
-    │       ├── cover_manga_neon_alley_1797146872424.jpg
-    │       ├── cover_webtoon_eclipse_1797146871498.jpg
-    │       └── feed_cyber_shrine_art_1797146871933.jpg
     ├── data/
     │   └── mockData.ts
     └── components/
@@ -105,6 +97,8 @@ Cette version reste un prototype front-end avec des données de démonstration e
 Les images et vidéos sélectionnées sont prévisualisées dans le navigateur et les nouvelles publications sont visibles dans la session courante. Elles ne sont pas encore téléversées vers un stockage serveur et ne sont pas partagées entre utilisateurs ; un rechargement de la page réinitialise les données de démonstration.
 
 Avant une ouverture publique, connecter une authentification et une base de données ainsi qu'un stockage média privé/public avec règles d'accès, limites de taille, contrôle de type MIME et modération.
+
+Les images de démonstration référencées dans les données ne sont pas incluses dans ce dépôt. Les avatars, couvertures et bannières utilisent donc leur rendu de remplacement local lorsqu’un fichier est introuvable. Les réponses affichées dans la messagerie après l’envoi sont également simulées et ne sont pas transmises à un autre compte.
 
 ## Connexion Supabase (première intégration)
 

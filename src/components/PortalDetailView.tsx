@@ -165,11 +165,12 @@ export function PortalDetailView({
       {/* Dedicated Portail Home Header */}
       <section className="rounded-3xl bg-[#110D1B] border border-white/[0.08] overflow-hidden">
         <div className="relative h-36 sm:h-44">
-          <img
+          <SafeArtwork
             src={portal.banner}
             alt={portal.name}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+            title={portal.name}
+            palette={portal.accent}
+            aspectClass="h-full w-full"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#110D1B] via-[#110D1B]/45 to-transparent" />
         </div>

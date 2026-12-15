@@ -53,7 +53,19 @@ export function AuthGate() {
 
   const handleLogout = async () => {
     if (!supabase) return;
-    await supabase.auth.signOut();
+    setSubmitting(true);
+    setError('');
+
+    try {
+      const { error: logoutError } = await supabase.auth.signOut();
+      if (logoutError) {
+        setError('Déconnexion impossible. Réessaie dans quelques instants.');
+      }
+    } catch {
+      setError('Une erreur inattendue est survenue pendant la déconnexion.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (loading) {
@@ -159,12 +171,21 @@ export function AuthGate() {
   return (
     <>
       <App />
+      {error ? (
+        <p
+          role="alert"
+          className="fixed right-3 top-14 z-[100] max-w-xs rounded-xl border border-rose-400/20 bg-[#110D1B] px-3 py-2 text-xs text-rose-200 shadow-lg"
+        >
+          {error}
+        </p>
+      ) : null}
       <button
         type="button"
         onClick={handleLogout}
+        disabled={submitting}
         title="Se déconnecter"
         aria-label="Se déconnecter"
-        className="fixed right-3 top-3 z-[100] flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#110D1B]/90 text-[#BDB3D0] shadow-lg backdrop-blur transition hover:border-violet-300/40 hover:text-white"
+        className="fixed right-3 top-3 z-[100] flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#110D1B]/90 text-[#BDB3D0] shadow-lg backdrop-blur transition hover:border-violet-300/40 hover:text-white disabled:cursor-wait disabled:opacity-60"
       >
         <LogOut size={17} />
       </button>

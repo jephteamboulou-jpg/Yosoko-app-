@@ -2,7 +2,7 @@ import React from 'react';
 import { IMAGES } from '../data/mockData';
 import { FeedPost, MediaFormat, TabId } from '../types';
 import { PostCard } from './PostCard';
-import { ToriiDivider, ToriiIcon } from './ToriiMotif';
+import { SafeArtwork, ToriiDivider, ToriiIcon } from './ToriiMotif';
 
 const FORMAT_FILTERS: Array<'Tout' | MediaFormat> = [
   'Tout',
@@ -24,7 +24,7 @@ export function HomeView({
   onVotePoll,
   onOpenPortal,
   onNavigate,
-  onToast,
+  onShare,
 }: {
   posts: FeedPost[];
   spoilerShield: boolean;
@@ -37,7 +37,7 @@ export function HomeView({
   onVotePoll: (postId: string, optionId: string) => void;
   onOpenPortal: (portalId: string) => void;
   onNavigate: (tab: TabId) => void;
-  onToast: (message: string) => void;
+  onShare: () => void;
 }) {
   const [filter, setFilter] = React.useState<'Tout' | MediaFormat>('Tout');
 
@@ -51,11 +51,12 @@ export function HomeView({
       {/* Focal Anchor: Twilight Torii Spotlight Banner */}
       <section className="relative overflow-hidden rounded-3xl border border-violet-400/20 bg-[#110D1B]">
         <div className="relative h-44 sm:h-52">
-          <img
+          <SafeArtwork
             src={IMAGES.shrineBanner}
             alt="Sanctuaire japonais au crépuscule"
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+            title="Sanctuaire japonais au crépuscule"
+            palette="violet"
+            aspectClass="h-full w-full"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#08060E] via-[#08060E]/55 to-transparent" />
           <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 flex items-end justify-between gap-4">
@@ -139,7 +140,7 @@ export function HomeView({
                 onOpenComments={onOpenComments}
                 onVotePoll={onVotePoll}
                 onOpenPortal={onOpenPortal}
-                onShare={() => onToast('Lien copié dans le presse-papiers')}
+                onShare={onShare}
               />
               {index === 1 ? <ToriiDivider label="門" /> : null}
             </React.Fragment>

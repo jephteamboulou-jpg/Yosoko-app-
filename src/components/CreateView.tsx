@@ -63,11 +63,13 @@ export function CreateView({
   const [selectedMedia, setSelectedMedia] = React.useState<SelectedMedia | null>(null);
   const [justPublished, setJustPublished] = React.useState(false);
   const [mediaError, setMediaError] = React.useState('');
+  const [editingDraftId, setEditingDraftId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const joinedPortals = portals.filter((portal) => portal.joined);
 
   const openMode = (nextMode: Exclude<CreateMode, 'menu'>) => {
     setMode(nextMode);
+    setEditingDraftId(null);
     setKind(MODE_DETAILS[nextMode].kind);
     setSelectedMedia(null);
     setMediaError('');
@@ -166,6 +168,8 @@ export function CreateView({
       quoteExcerpt: kind === 'Extrait LN' && quoteExcerpt.trim() ? quoteExcerpt.trim() : undefined,
     });
 
+    if (editingDraftId) onDeleteDraft(editingDraftId);
+    setEditingDraftId(null);
     // The object URL remains available to the feed for this browser session.
     setSelectedMedia(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -190,6 +194,8 @@ export function CreateView({
       portalId: portalId || undefined,
       content: content.trim(),
     });
+    if (editingDraftId) onDeleteDraft(editingDraftId);
+    setEditingDraftId(null);
     setContent('');
     onToast('Brouillon enregistré.');
   };
@@ -201,7 +207,7 @@ export function CreateView({
     setPortalId(draft.portalId || '');
     setContent(draft.content);
     setMode(draft.kind === 'Fanart' ? 'drawing' : draft.kind === 'Extrait LN' ? 'literature' : 'publication');
-    onDeleteDraft(draft.id);
+    setEditingDraftId(draft.id);
     onToast('Brouillon chargé.');
   };
 

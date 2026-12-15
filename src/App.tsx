@@ -136,6 +136,7 @@ export default function App() {
 
   const handleToggleReaction = (postId: string, reactionId: string, label: string) => {
     const target = posts.find((p) => p.id === postId);
+    const existingReaction = target?.reactions.find((reaction) => reaction.id === reactionId);
     setPosts((prev) =>
       prev.map((post) => {
         if (post.id !== postId) return post;
@@ -157,7 +158,7 @@ export default function App() {
         };
       })
     );
-    if (target?.portalId) {
+    if (target?.portalId && !existingReaction?.reacted) {
       grantPortalXp(target.portalId, 8);
     }
   };
@@ -374,6 +375,13 @@ export default function App() {
   };
 
   const handleToggleJoinPortal = (portalId: string) => {
+    const targetPortal = portals.find((portal) => portal.id === portalId);
+    const currentMember = targetPortal?.members.find((member) => member.handle === profile.handle);
+    if (targetPortal?.joined && currentMember?.role === 'Créateur') {
+      triggerToast('Le créateur ne peut pas quitter son Portail.');
+      return;
+    }
+
     setPortals((prev) =>
       prev.map((portal) => {
         if (portal.id !== portalId) return portal;
@@ -456,6 +464,11 @@ export default function App() {
   };
 
   const handleToggleAttendEvent = (portalId: string, eventId: string) => {
+    const event = portals
+      .find((portal) => portal.id === portalId)
+      ?.events.find((item) => item.id === eventId);
+    const awardXp = Boolean(event && !event.attending && !event.xpAwarded);
+
     setPortals((prev) =>
       prev.map((portal) => {
         if (portal.id !== portalId) return portal;
@@ -467,17 +480,25 @@ export default function App() {
             return {
               ...ev,
               attending: next,
-              participants: ev.participants + (next ? 1 : -1),
+              participants: Math.max(0, ev.participants + (next ? 1 : -1)),
+              xpAwarded: ev.xpAwarded || awardXp,
             };
           }),
         };
-        return applyPortalXp(updated, 20);
+        return awardXp ? applyPortalXp(updated, 20) : updated;
       })
     );
-    triggerToast('Participation mise à jour (+20 XP)');
+    triggerToast(awardXp ? 'Participation mise à jour (+20 XP)' : 'Participation mise à jour');
   };
 
   const handleVotePortalPoll = (portalId: string, pollId: string, optionId: string) => {
+    const poll = portals
+      .find((portal) => portal.id === portalId)
+      ?.polls.find((item) => item.id === pollId);
+    const awardXp = Boolean(
+      poll && !poll.votedOptionId && poll.options.some((option) => option.id === optionId)
+    );
+
     setPortals((prev) =>
       prev.map((portal) => {
         if (portal.id !== portalId) return portal;
@@ -498,7 +519,7 @@ export default function App() {
             };
           }),
         };
-        return applyPortalXp(updated, 15);
+        return awardXp ? applyPortalXp(updated, 15) : updated;
       })
     );
   };
@@ -709,6 +730,23 @@ export default function App() {
     }, 650);
   };
 
+  const handleShare = async () => {
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: 'YŌKOSO', url: window.location.href });
+        return;
+      }
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Partage et presse-papiers indisponibles.');
+      }
+      await navigator.clipboard.writeText(window.location.href);
+      triggerToast('Lien copié dans le presse-papiers');
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      triggerToast('Impossible de partager le lien depuis ce navigateur.');
+    }
+  };
+
   const handleOpenWorkFromAnywhere = (work: WorkItem) => {
     setSelectedWork(work);
     setActivePortalId(null);
@@ -774,7 +812,7 @@ export default function App() {
                     onVotePoll={handleVotePoll}
                     onOpenPortal={handleOpenPortal}
                     onNavigate={handleSelectTab}
-                    onToast={triggerToast}
+                    onShare={handleShare}
                   />
                 ) : null}
 
@@ -811,7 +849,7 @@ export default function App() {
                     onRemoveMember={handleRemoveMember}
                     onCreateEvent={handleCreateEvent}
                     onCreatePoll={handleCreatePoll}
-                    onShare={() => triggerToast('Lien copié dans le presse-papiers')}
+                    onShare={handleShare}
                   />
                 ) : null}
 
@@ -860,7 +898,7 @@ export default function App() {
                     onToggleBookmark={handleToggleBookmark}
                     onOpenComments={(postId) => setActiveCommentPostId(postId)}
                     onVotePoll={handleVotePoll}
-                    onShare={() => triggerToast('Lien copié dans le presse-papiers')}
+                    onShare={handleShare}
                   />
                 ) : null}
               </motion.div>
