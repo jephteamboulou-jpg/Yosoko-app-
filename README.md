@@ -26,7 +26,7 @@ Application sociale interactive dédiée aux passionnés d'anime, manga, webtoon
 
 ```bash
 # 1. Installer les dépendances
-npm install
+npm ci
 
 # 2. Lancer le serveur de développement (port 3000)
 npm run dev
@@ -110,7 +110,7 @@ Avant une ouverture publique, connecter une authentification et une base de donn
 
 L'application utilise maintenant Supabase Auth pour protéger l'accès à l'interface. L'écran de connexion accepte uniquement les comptes déjà créés dans Supabase : aucun formulaire d'inscription publique n'est proposé.
 
-1. Utilise Node.js 22 LTS et installe les dépendances avec `npm install`. Le fichier `package-lock.json` sera généré à partir des versions déclarées dans `package.json`.
+1. Utilise Node.js 22 LTS (la version exacte est indiquée dans `.nvmrc`) et installe les dépendances avec `npm ci`, qui respecte le fichier `package-lock.json` déjà versionné.
 2. Copie `.env.example` vers `.env.local`.
 3. Renseigne `VITE_SUPABASE_PUBLISHABLE_KEY` avec la clé **Publishable** du projet Supabase (Settings → API Keys). L'URL du projet est déjà renseignée.
 4. Redémarre Vite après avoir ajouté les variables.
