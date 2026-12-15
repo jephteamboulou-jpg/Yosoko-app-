@@ -72,8 +72,11 @@ begin
   if p_role = 'Administrateur' and auth.uid() <> portal_owner_id then
     raise exception 'Only the portal creator can appoint administrators' using errcode = '42501';
   end if;
-  if target_role = 'Administrateur' and auth.uid() <> portal_owner_id then
-    raise exception 'Only the portal creator can change administrators' using errcode = '42501';
+  if p_role = 'Modérateur' and auth.uid() <> portal_owner_id then
+    raise exception 'Only the portal creator can appoint moderators' using errcode = '42501';
+  end if;
+  if target_role in ('Administrateur', 'Modérateur') and auth.uid() <> portal_owner_id then
+    raise exception 'Only the portal creator can change management roles' using errcode = '42501';
   end if;
   if actor_role = 'Modérateur' and (target_role <> 'Membre' or p_role <> 'Membre') then
     raise exception 'Moderators can only manage members' using errcode = '42501';
@@ -109,7 +112,7 @@ using (
           where p.id = portal_members.portal_id and p.owner_id = auth.uid()
         )
         or (
-          role in ('Modérateur', 'Membre')
+          role = 'Membre'
           and exists (
             select 1
             from public.portal_members actor

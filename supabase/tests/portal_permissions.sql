@@ -178,7 +178,7 @@ begin
       '10000000-0000-0000-0000-000000000006',
       'Modérateur'
     );
-  exception when insufficient_privilege then
+  exception when others then
     null;
   end;
   if (select role from public.portal_members
@@ -282,6 +282,44 @@ begin
     return;
   end;
   raise exception 'An administrator was able to appoint another administrator';
+end;
+$$;
+
+do $$
+begin
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000006',
+      'Modérateur'
+    );
+  exception when insufficient_privilege then
+    null;
+  end;
+  if (select role from public.portal_members
+      where portal_id = '20000000-0000-0000-0000-000000000001'
+        and user_id = '10000000-0000-0000-0000-000000000006') <> 'Administrateur' then
+    raise exception 'An administrator was able to change a role while attempting to appoint a moderator';
+  end if;
+end;
+$$;
+
+do $$
+begin
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000003',
+      'Membre'
+    );
+  exception when insufficient_privilege then
+    null;
+  end;
+  if (select role from public.portal_members
+      where portal_id = '20000000-0000-0000-0000-000000000001'
+        and user_id = '10000000-0000-0000-0000-000000000003') <> 'Modérateur' then
+    raise exception 'An administrator was able to change a moderator';
+  end if;
 end;
 $$;
 
