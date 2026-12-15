@@ -257,7 +257,9 @@ export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[
       text: text(comment.body),
       timeAgo: timeAgo(comment.created_at),
       likes: commentReactions.filter((reaction) => reaction.comment_id === commentId).length,
-      liked: commentReactions.some((reaction) => reaction.comment_id === commentId),
+      liked: commentReactions.some(
+        (reaction) => reaction.comment_id === commentId && reaction.user_id === userId
+      ),
       replies: replies.map((reply) => {
         const replyAuthor = profiles.get(text(reply.author_id));
         const replyId = text(reply.id);
@@ -269,7 +271,9 @@ export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[
           text: text(reply.body),
           timeAgo: timeAgo(reply.created_at),
           likes: commentReactions.filter((reaction) => reaction.comment_id === replyId).length,
-          liked: commentReactions.some((reaction) => reaction.comment_id === replyId),
+          liked: commentReactions.some(
+            (reaction) => reaction.comment_id === replyId && reaction.user_id === userId
+          ),
         };
       }),
     };
