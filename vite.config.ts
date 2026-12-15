@@ -33,7 +33,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': projectRoot,
+        '@': path.resolve(projectRoot, 'src'),
       },
     },
     server: {

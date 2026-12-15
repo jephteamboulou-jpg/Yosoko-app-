@@ -48,6 +48,7 @@ npm run preview
 ├── .env.example
 ├── .gitignore
 ├── .nvmrc
+├── public/
 ├── index.html
 ├── metadata.json
 ├── package.json
@@ -73,6 +74,7 @@ npm run preview
     ├── data/
     │   └── mockData.ts
     └── components/
+        ├── AuthGate.tsx
         ├── CommentsSheet.tsx
         ├── CreateView.tsx
         ├── DiscoverView.tsx
