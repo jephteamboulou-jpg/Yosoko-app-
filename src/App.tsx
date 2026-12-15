@@ -15,11 +15,33 @@ import { ProfileView } from './components/ProfileView';
 import {
   INITIAL_CONVERSATIONS,
   INITIAL_DRAFTS,
-  INITIAL_PORTALS,
-  INITIAL_POSTS,
   INITIAL_PROFILE,
   INITIAL_WORKS,
 } from './data/mockData';
+import { supabase } from './lib/supabase';
+import {
+  addPortalRule,
+  createComment,
+  createPortal,
+  createPortalEvent,
+  createPortalPoll,
+  createPortalPost,
+  createPost,
+  ensureProfile,
+  loadSocialData,
+  removePortalMember,
+  setPostFavorite,
+  toggleCommentReaction,
+  toggleEventParticipation,
+  togglePortalMembership,
+  togglePostReaction,
+  updatePortal,
+  updatePortalMemberRole,
+  updateProfile,
+  votePortalPoll,
+  votePostPoll,
+  deletePortalRule,
+} from './lib/social';
 import {
   Conversation,
   DraftItem,
@@ -39,29 +61,13 @@ const SIMULATED_REPLIES = [
   'Complètement d’accord avec toi, la direction artistique est sublime.',
 ];
 
-function applyPortalXp(portal: Portal, delta: number): Portal {
-  let nextXp = portal.xp + delta;
-  let nextLevel = portal.level;
-  let nextThreshold = portal.nextLevelXp;
-  while (nextXp >= nextThreshold) {
-    nextXp -= nextThreshold;
-    nextLevel += 1;
-    nextThreshold = Math.round(nextThreshold * 1.25);
-  }
-  return {
-    ...portal,
-    xp: nextXp,
-    level: nextLevel,
-    nextLevelXp: nextThreshold,
-  };
-}
-
 export default function App() {
   const [activeTab, setActiveTab] = React.useState<TabId>('home');
   const [profile, setProfile] = React.useState<UserProfile>(INITIAL_PROFILE);
-  const [posts, setPosts] = React.useState<FeedPost[]>(INITIAL_POSTS);
+  const [userId, setUserId] = React.useState<string | null>(null);
+  const [posts, setPosts] = React.useState<FeedPost[]>([]);
   const [works, setWorks] = React.useState<WorkItem[]>(INITIAL_WORKS);
-  const [portals, setPortals] = React.useState<Portal[]>(INITIAL_PORTALS);
+  const [portals, setPortals] = React.useState<Portal[]>([]);
   const [conversations, setConversations] =
     React.useState<Conversation[]>(INITIAL_CONVERSATIONS);
   const [drafts, setDrafts] = React.useState<DraftItem[]>(INITIAL_DRAFTS);
@@ -72,8 +78,11 @@ export default function App() {
   const [spoilerShield, setSpoilerShield] = React.useState(true);
   const [showMotifs, setShowMotifs] = React.useState(true);
   const [toast, setToast] = React.useState<string | null>(null);
+  const [socialLoading, setSocialLoading] = React.useState(true);
+  const [socialError, setSocialError] = React.useState<string | null>(null);
 
   const toastTimerRef = React.useRef<number | null>(null);
+  const actionLocks = React.useRef(new Set<string>());
 
   const triggerToast = React.useCallback((message: string) => {
     setToast(message);
@@ -95,6 +104,65 @@ export default function App() {
     [posts, activeCommentPostId]
   );
 
+  const refreshSocialData = React.useCallback(async () => {
+    if (!userId) return;
+    const data = await loadSocialData(userId);
+    setPosts(data.posts);
+    setPortals(data.portals);
+  }, [userId]);
+
+  React.useEffect(() => {
+    let active = true;
+    const load = async () => {
+      if (!supabase) {
+        setSocialLoading(false);
+        setSocialError('Connexion Supabase indisponible : les fonctions sociales sont désactivées.');
+        return;
+      }
+      try {
+        const { data, error } = await supabase.auth.getUser();
+        if (error) throw error;
+        if (!data.user) throw new Error('Session utilisateur introuvable.');
+        const nextProfile = await ensureProfile(data.user.id, data.user.email, data.user.user_metadata);
+        const nextSocial = await loadSocialData(data.user.id);
+        if (!active) return;
+        setUserId(data.user.id);
+        setProfile(nextProfile);
+        setPosts(nextSocial.posts);
+        setPortals(nextSocial.portals);
+        setSocialError(null);
+      } catch (error) {
+        if (!active) return;
+        const message = error instanceof Error ? error.message : 'Erreur de chargement des données sociales.';
+        setSocialError(`Chargement Supabase impossible : ${message}`);
+      } finally {
+        if (active) setSocialLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const performSocialAction = async (lockKey: string, action: () => Promise<void>): Promise<boolean> => {
+    if (!userId || actionLocks.current.has(lockKey)) return false;
+    actionLocks.current.add(lockKey);
+    try {
+      await action();
+      await refreshSocialData();
+      setSocialError(null);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur inconnue.';
+      setSocialError(`Action non enregistrée : ${message}`);
+      triggerToast('Impossible d’enregistrer cette action.');
+      return false;
+    } finally {
+      actionLocks.current.delete(lockKey);
+    }
+  };
+
   const handleSelectTab = (tab: TabId) => {
     setActiveTab(tab);
     if (tab !== 'discover') {
@@ -109,194 +177,49 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const grantPortalXp = (portalId: string | undefined, amount: number) => {
-    if (!portalId) return;
-    setPortals((prev) =>
-      prev.map((p) => (p.id === portalId ? applyPortalXp(p, amount) : p))
-    );
-  };
-
   const handleToggleLike = (postId: string) => {
-    const target = posts.find((p) => p.id === postId);
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        const nextLiked = !post.liked;
-        return {
-          ...post,
-          liked: nextLiked,
-          likes: post.likes + (nextLiked ? 1 : -1),
-        };
-      })
+    void performSocialAction(`post:${postId}`, () =>
+      togglePostReaction(postId, 'like', 'J’aime')
     );
-    if (target && !target.liked && target.portalId) {
-      grantPortalXp(target.portalId, 10);
-    }
   };
 
   const handleToggleReaction = (postId: string, reactionId: string, label: string) => {
-    const target = posts.find((p) => p.id === postId);
-    const existingReaction = target?.reactions.find((reaction) => reaction.id === reactionId);
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        const exists = post.reactions.find((r) => r.id === reactionId);
-        if (exists) {
-          const nextReacted = !exists.reacted;
-          return {
-            ...post,
-            reactions: post.reactions.map((r) =>
-              r.id === reactionId
-                ? { ...r, reacted: nextReacted, count: Math.max(0, r.count + (nextReacted ? 1 : -1)) }
-                : r
-            ),
-          };
-        }
-        return {
-          ...post,
-          reactions: [...post.reactions, { id: reactionId, label, count: 1, reacted: true }],
-        };
-      })
-    );
-    if (target?.portalId && !existingReaction?.reacted) {
-      grantPortalXp(target.portalId, 8);
-    }
+    void performSocialAction(`post:${postId}`, () => togglePostReaction(postId, reactionId, label));
   };
 
   const handleToggleBookmark = (postId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        const nextBookmarked = !post.bookmarked;
-        triggerToast(nextBookmarked ? 'Ajouté aux favoris' : 'Retiré des favoris');
-        return { ...post, bookmarked: nextBookmarked };
-      })
+    const target = posts.find((post) => post.id === postId);
+    if (!target || !userId) return;
+    void performSocialAction(`favorite:${postId}`, () =>
+      setPostFavorite(postId, !target.bookmarked, userId)
     );
   };
 
-  const handleAddComment = (postId: string, text: string) => {
-    const target = posts.find((p) => p.id === postId);
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        return {
-          ...post,
-          comments: [
-            ...post.comments,
-            {
-              id: `c-${Date.now()}`,
-              author: profile.name,
-              handle: profile.handle,
-              avatar: profile.avatar,
-              text,
-              timeAgo: 'À l’instant',
-              likes: 0,
-              liked: false,
-              replies: [],
-            },
-          ],
-        };
-      })
-    );
-    grantPortalXp(target?.portalId, 15);
-    triggerToast('Commentaire publié');
+  const handleAddComment = async (postId: string, text: string): Promise<void> => {
+    const saved = await performSocialAction(`comments:${postId}`, () => createComment(postId, null, text));
+    if (!saved) throw new Error('Le commentaire n’a pas pu être enregistré.');
   };
 
-  const handleAddReply = (postId: string, commentId: string, text: string) => {
-    const target = posts.find((p) => p.id === postId);
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        return {
-          ...post,
-          comments: post.comments.map((comment) => {
-            if (comment.id !== commentId) return comment;
-            return {
-              ...comment,
-              replies: [
-                ...comment.replies,
-                {
-                  id: `rep-${Date.now()}`,
-                  author: profile.name,
-                  handle: profile.handle,
-                  avatar: profile.avatar,
-                  text,
-                  timeAgo: 'À l’instant',
-                  likes: 0,
-                  liked: false,
-                },
-              ],
-            };
-          }),
-        };
-      })
-    );
-    grantPortalXp(target?.portalId, 12);
-    triggerToast('Réponse publiée');
+  const handleAddReply = async (postId: string, commentId: string, text: string): Promise<void> => {
+    const saved = await performSocialAction(`comments:${postId}`, () => createComment(postId, commentId, text));
+    if (!saved) throw new Error('La réponse n’a pas pu être enregistrée.');
   };
 
   const handleToggleCommentLike = (postId: string, commentId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        return {
-          ...post,
-          comments: post.comments.map((c) => {
-            if (c.id !== commentId) return c;
-            const next = !c.liked;
-            return { ...c, liked: next, likes: c.likes + (next ? 1 : -1) };
-          }),
-        };
-      })
-    );
+    void performSocialAction(`comment-reaction:${commentId}`, () => toggleCommentReaction(commentId));
   };
 
   const handleToggleReplyLike = (postId: string, commentId: string, replyId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId) return post;
-        return {
-          ...post,
-          comments: post.comments.map((c) => {
-            if (c.id !== commentId) return c;
-            return {
-              ...c,
-              replies: c.replies.map((r) => {
-                if (r.id !== replyId) return r;
-                const next = !r.liked;
-                return { ...r, liked: next, likes: r.likes + (next ? 1 : -1) };
-              }),
-            };
-          }),
-        };
-      })
-    );
+    void performSocialAction(`comment-reaction:${replyId}`, () => toggleCommentReaction(replyId));
   };
 
   const handleVotePoll = (postId: string, optionId: string) => {
-    setPosts((prev) =>
-      prev.map((post) => {
-        if (post.id !== postId || !post.poll) return post;
-        const previousChoice = post.poll.votedOptionId;
-        if (previousChoice === optionId) return post;
-
-        return {
-          ...post,
-          poll: {
-            ...post.poll,
-            votedOptionId: optionId,
-            options: post.poll.options.map((opt) => {
-              if (opt.id === optionId) return { ...opt, votes: opt.votes + 1 };
-              if (opt.id === previousChoice) return { ...opt, votes: Math.max(0, opt.votes - 1) };
-              return opt;
-            }),
-          },
-        };
-      })
-    );
+    const poll = posts.find((post) => post.id === postId)?.poll;
+    if (!poll) return;
+    void performSocialAction(`post-poll:${postId}`, () => votePostPoll(postId, optionId));
   };
 
-  const handlePublishPost = (payload: {
+  const handlePublishPost = async (payload: {
     kind: PostKind;
     format: MediaFormat;
     workTitle: string;
@@ -304,74 +227,27 @@ export default function App() {
     portalId?: string;
     rating?: number;
     hasSpoiler: boolean;
+    mediaFile?: File;
     image?: string;
     video?: string;
     quoteExcerpt?: string;
-  }) => {
-    const matchedPortal = payload.portalId
-      ? portals.find((p) => p.id === payload.portalId)
-      : undefined;
-
-    const newPost: FeedPost = {
-      id: `post-${Date.now()}`,
-      portalId: matchedPortal?.id,
-      portalName: matchedPortal?.name,
-      authorName: profile.name,
-      authorHandle: profile.handle,
-      authorAvatar: profile.avatar,
-      authorCrestColor: 'violet',
-      timeAgo: 'À l’instant',
-      format: payload.format,
-      kind: payload.kind,
-      workTitle: payload.workTitle,
-      rating: payload.rating,
-      hasSpoiler: payload.hasSpoiler,
-      content: payload.content,
-      image: payload.image,
-      video: payload.video,
-      quoteHighlight: payload.quoteExcerpt
-        ? { excerpt: payload.quoteExcerpt, palette: 'rose' }
-        : undefined,
-      likes: 1,
-      liked: true,
-      bookmarked: false,
-      reactions: [{ id: 'r-sugoi', label: '最高', count: 1, reacted: true }],
-      comments: [],
-    };
-    setPosts((prev) => [newPost, ...prev]);
-    if (matchedPortal) {
-      grantPortalXp(matchedPortal.id, 35);
-      triggerToast(`Publié dans ${matchedPortal.name}`);
-    } else {
-      triggerToast('Publication ajoutée à ホーム');
-    }
+  }): Promise<void> => {
+    const saved = await performSocialAction('create-post', async () => {
+      await createPost(userId!, payload);
+      triggerToast(payload.portalId
+        ? `Publié dans ${portals.find((portal) => portal.id === payload.portalId)?.name ?? 'le Portail'}`
+        : 'Publication ajoutée à ホーム');
+    });
+    if (!saved) throw new Error('La publication n’a pas pu être enregistrée.');
   };
 
   const handleCreatePortalPost = (portalId: string, text: string) => {
     const portal = portals.find((p) => p.id === portalId);
     if (!portal) return;
-    const newPost: FeedPost = {
-      id: `post-${Date.now()}`,
-      portalId: portal.id,
-      portalName: portal.name,
-      authorName: profile.name,
-      authorHandle: profile.handle,
-      authorAvatar: profile.avatar,
-      authorCrestColor: 'violet',
-      timeAgo: 'À l’instant',
-      format: portal.format,
-      kind: 'Publication',
-      workTitle: portal.workTitle,
-      content: text,
-      likes: 1,
-      liked: true,
-      bookmarked: false,
-      reactions: [{ id: 'r-sugoi', label: '最高', count: 1, reacted: true }],
-      comments: [],
-    };
-    setPosts((prev) => [newPost, ...prev]);
-    grantPortalXp(portalId, 30);
-    triggerToast('Publication ajoutée au Portail (+30 XP)');
+    void performSocialAction('create-post', async () => {
+      await createPortalPost(portalId, text, portal.format, portal.workTitle);
+      triggerToast('Publication ajoutée au Portail');
+    });
   };
 
   const handleToggleJoinPortal = (portalId: string) => {
@@ -382,40 +258,13 @@ export default function App() {
       return;
     }
 
-    setPortals((prev) =>
-      prev.map((portal) => {
-        if (portal.id !== portalId) return portal;
-        const nextJoined = !portal.joined;
-        const alreadyMember = portal.members.some((m) => m.handle === profile.handle);
-
-        const nextMembers = nextJoined
-          ? alreadyMember
-            ? portal.members
-            : [
-                ...portal.members,
-                {
-                  id: `pm-${Date.now()}`,
-                  name: profile.name,
-                  handle: profile.handle,
-                  avatar: profile.avatar,
-                  crestColor: 'violet' as const,
-                  role: 'Membre' as const,
-                  joinedAgo: 'À l’instant',
-                },
-              ]
-          : portal.members.filter((m) => m.handle !== profile.handle);
-
-        triggerToast(
-          nextJoined ? `Vous avez rejoint ${portal.name}` : `Vous avez quitté ${portal.name}`
-        );
-
-        return {
-          ...portal,
-          joined: nextJoined,
-          members: nextMembers,
-        };
-      })
-    );
+    if (!targetPortal) return;
+    void performSocialAction(`membership:${portalId}`, async () => {
+      await togglePortalMembership(portalId);
+      triggerToast(targetPortal.joined
+        ? `Vous avez quitté ${targetPortal.name}`
+        : `Vous avez rejoint ${targetPortal.name}`);
+    });
   };
 
   const handleCreatePortal = (payload: {
@@ -427,148 +276,53 @@ export default function App() {
     accent: 'violet' | 'blue' | 'rose';
     firstRule: string;
   }) => {
-    const id = `portal-${Date.now()}`;
-    const newPortal: Portal = {
-      id,
-      name: payload.name,
-      japaneseTitle: `${payload.workTitle} · 門`,
-      workTitle: payload.workTitle,
-      format: payload.format,
-      description: payload.description,
-      avatar: payload.banner,
-      banner: payload.banner,
-      accent: payload.accent,
-      level: 1,
-      xp: 120,
-      nextLevelXp: 500,
-      levelTitle: 'Nouveau Sanctuaire',
-      joined: true,
-      members: [
-        {
-          id: `pm-${Date.now()}`,
-          name: profile.name,
-          handle: profile.handle,
-          avatar: profile.avatar,
-          crestColor: 'violet',
-          role: 'Créateur',
-          joinedAgo: 'Fondatrice',
-        },
-      ],
-      rules: [payload.firstRule],
-      events: [],
-      polls: [],
-    };
-    setPortals((prev) => [newPortal, ...prev]);
-    setActivePortalId(id);
-    triggerToast(`Portail « ${payload.name} » créé !`);
+    void performSocialAction('create-portal', async () => {
+      const id = await createPortal(payload);
+      setActivePortalId(id);
+      triggerToast(`Portail « ${payload.name} » créé !`);
+    });
   };
 
   const handleToggleAttendEvent = (portalId: string, eventId: string) => {
-    const event = portals
-      .find((portal) => portal.id === portalId)
-      ?.events.find((item) => item.id === eventId);
-    const awardXp = Boolean(event && !event.attending && !event.xpAwarded);
-
-    setPortals((prev) =>
-      prev.map((portal) => {
-        if (portal.id !== portalId) return portal;
-        const updated = {
-          ...portal,
-          events: portal.events.map((ev) => {
-            if (ev.id !== eventId) return ev;
-            const next = !ev.attending;
-            return {
-              ...ev,
-              attending: next,
-              participants: Math.max(0, ev.participants + (next ? 1 : -1)),
-              xpAwarded: ev.xpAwarded || awardXp,
-            };
-          }),
-        };
-        return awardXp ? applyPortalXp(updated, 20) : updated;
-      })
-    );
-    triggerToast(awardXp ? 'Participation mise à jour (+20 XP)' : 'Participation mise à jour');
+    void performSocialAction(`event:${eventId}`, () => toggleEventParticipation(eventId));
   };
 
   const handleVotePortalPoll = (portalId: string, pollId: string, optionId: string) => {
-    const poll = portals
-      .find((portal) => portal.id === portalId)
-      ?.polls.find((item) => item.id === pollId);
-    const awardXp = Boolean(
-      poll && !poll.votedOptionId && poll.options.some((option) => option.id === optionId)
-    );
-
-    setPortals((prev) =>
-      prev.map((portal) => {
-        if (portal.id !== portalId) return portal;
-        const updated = {
-          ...portal,
-          polls: portal.polls.map((poll) => {
-            if (poll.id !== pollId) return poll;
-            const prevChoice = poll.votedOptionId;
-            if (prevChoice === optionId) return poll;
-            return {
-              ...poll,
-              votedOptionId: optionId,
-              options: poll.options.map((o) => {
-                if (o.id === optionId) return { ...o, votes: o.votes + 1 };
-                if (o.id === prevChoice) return { ...o, votes: Math.max(0, o.votes - 1) };
-                return o;
-              }),
-            };
-          }),
-        };
-        return awardXp ? applyPortalXp(updated, 15) : updated;
-      })
-    );
+    void performSocialAction(`portal-poll:${pollId}`, () => votePortalPoll(pollId, optionId));
   };
 
   const handleUpdatePortalInfo = (portalId: string, name: string, description: string) => {
-    setPortals((prev) =>
-      prev.map((p) => (p.id === portalId ? { ...p, name, description } : p))
-    );
-    triggerToast('Identité du Portail mise à jour');
+    void performSocialAction(`portal:${portalId}`, async () => {
+      await updatePortal(portalId, name, description);
+      triggerToast('Identité du Portail mise à jour');
+    });
   };
 
   const handleAddRule = (portalId: string, rule: string) => {
-    setPortals((prev) =>
-      prev.map((p) => (p.id === portalId ? { ...p, rules: [...p.rules, rule] } : p))
-    );
-    triggerToast('Règle ajoutée');
+    void performSocialAction(`portal:${portalId}`, async () => {
+      await addPortalRule(portalId, rule);
+      triggerToast('Règle ajoutée');
+    });
   };
 
   const handleRemoveRule = (portalId: string, index: number) => {
-    setPortals((prev) =>
-      prev.map((p) =>
-        p.id === portalId ? { ...p, rules: p.rules.filter((_, idx) => idx !== index) } : p
-      )
-    );
+    const rule = portals.find((portal) => portal.id === portalId)?.rules[index];
+    if (!rule) return;
+    void performSocialAction(`portal:${portalId}`, () => deletePortalRule(portalId, rule));
   };
 
   const handleChangeMemberRole = (portalId: string, memberId: string, role: PortalRole) => {
-    setPortals((prev) =>
-      prev.map((p) =>
-        p.id === portalId
-          ? {
-              ...p,
-              members: p.members.map((m) => (m.id === memberId ? { ...m, role } : m)),
-            }
-          : p
-      )
-    );
-    triggerToast(`Rôle mis à jour : ${role}`);
+    void performSocialAction(`portal:${portalId}`, async () => {
+      await updatePortalMemberRole(portalId, memberId, role);
+      triggerToast(`Rôle mis à jour : ${role}`);
+    });
   };
 
   const handleRemoveMember = (portalId: string, memberId: string) => {
-    setPortals((prev) =>
-      prev.map((p) =>
-        p.id === portalId
-          ? { ...p, members: p.members.filter((m) => m.id !== memberId) }
-          : p
-      )
-    );
-    triggerToast('Membre retiré du Portail');
+    void performSocialAction(`portal:${portalId}`, async () => {
+      await removePortalMember(portalId, memberId);
+      triggerToast('Membre retiré du Portail');
+    });
   };
 
   const handleCreateEvent = (
@@ -577,31 +331,10 @@ export default function App() {
     dateLabel: string,
     description: string
   ) => {
-    setPortals((prev) =>
-      prev.map((p) =>
-        p.id === portalId
-          ? applyPortalXp(
-              {
-                ...p,
-                events: [
-                  {
-                    id: `ev-${Date.now()}`,
-                    title,
-                    dateLabel,
-                    locationLabel: 'Événement du Portail',
-                    description,
-                    participants: 1,
-                    attending: true,
-                  },
-                  ...p.events,
-                ],
-              },
-              25
-            )
-          : p
-      )
-    );
-    triggerToast('Événement publié dans le Portail');
+    void performSocialAction(`portal:${portalId}`, async () => {
+      await createPortalEvent(portalId, title, dateLabel, description);
+      triggerToast('Événement publié dans le Portail');
+    });
   };
 
   const handleCreatePoll = (
@@ -610,31 +343,10 @@ export default function App() {
     optionA: string,
     optionB: string
   ) => {
-    setPortals((prev) =>
-      prev.map((p) =>
-        p.id === portalId
-          ? applyPortalXp(
-              {
-                ...p,
-                polls: [
-                  {
-                    id: `pp-${Date.now()}`,
-                    question,
-                    endsIn: 'Reste 7 jours',
-                    options: [
-                      { id: `opt-a-${Date.now()}`, label: optionA, votes: 0 },
-                      { id: `opt-b-${Date.now()}`, label: optionB, votes: 0 },
-                    ],
-                  },
-                  ...p.polls,
-                ],
-              },
-              20
-            )
-          : p
-      )
-    );
-    triggerToast('Sondage lancé dans le Portail');
+    void performSocialAction(`portal:${portalId}`, async () => {
+      await createPortalPoll(portalId, question, optionA, optionB);
+      triggerToast('Sondage lancé dans le Portail');
+    });
   };
 
   const handleSaveDraft = (draft: Omit<DraftItem, 'id' | 'savedAt'>) => {
@@ -650,6 +362,15 @@ export default function App() {
 
   const handleDeleteDraft = (id: string) => {
     setDrafts((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  const handleUpdateProfile = (next: Partial<UserProfile>) => {
+    if (!userId) return;
+    void performSocialAction('profile', async () => {
+      await updateProfile(userId, next);
+      setProfile((prev) => ({ ...prev, ...next }));
+      triggerToast('Profil mis à jour');
+    });
   };
 
   const handleToggleWatchlist = (workId: string) => {
@@ -789,6 +510,16 @@ export default function App() {
           />
 
           <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-4 pb-24 lg:py-7 lg:px-6">
+            {socialLoading ? (
+              <p role="status" className="mb-4 rounded-xl border border-violet-300/15 bg-violet-400/[0.06] px-3 py-2 text-xs text-violet-100">
+                Chargement des publications et Portails Supabase…
+              </p>
+            ) : null}
+            {socialError ? (
+              <p role="alert" className="mb-4 rounded-xl border border-rose-400/20 bg-rose-400/[0.08] px-3 py-2 text-xs text-rose-100">
+                {socialError} Applique la migration <code>supabase/migrations/20261215000000_social_xp.sql</code> si elle n’a pas encore été exécutée.
+              </p>
+            ) : null}
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
@@ -884,10 +615,7 @@ export default function App() {
                     onRevealSpoiler={(postId) =>
                       setRevealedSpoilers((prev) => ({ ...prev, [postId]: true }))
                     }
-                    onUpdateProfile={(next) => {
-                      setProfile((prev) => ({ ...prev, ...next }));
-                      triggerToast('Profil mis à jour');
-                    }}
+                    onUpdateProfile={handleUpdateProfile}
                     onIncrementWork={handleIncrementWork}
                     onToggleSpoilerShield={() => setSpoilerShield((s) => !s)}
                     onToggleMotifs={() => setShowMotifs((m) => !m)}

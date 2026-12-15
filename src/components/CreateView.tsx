@@ -43,10 +43,11 @@ export function CreateView({
     portalId?: string;
     rating?: number;
     hasSpoiler: boolean;
+    mediaFile?: File;
     image?: string;
     video?: string;
     quoteExcerpt?: string;
-  }) => void;
+  }) => Promise<void>;
   onSaveDraft: (draft: Omit<DraftItem, 'id' | 'savedAt'>) => void;
   onDeleteDraft: (id: string) => void;
   onToast: (message: string) => void;
@@ -63,6 +64,7 @@ export function CreateView({
   const [selectedMedia, setSelectedMedia] = React.useState<SelectedMedia | null>(null);
   const [justPublished, setJustPublished] = React.useState(false);
   const [mediaError, setMediaError] = React.useState('');
+  const [publishing, setPublishing] = React.useState(false);
   const [editingDraftId, setEditingDraftId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const joinedPortals = portals.filter((portal) => portal.joined);
@@ -140,7 +142,7 @@ export function CreateView({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!content.trim() && !selectedMedia && !quoteExcerpt.trim()) {
       onToast('Ajoute un texte ou un fichier avant de publier.');
@@ -155,22 +157,32 @@ export function CreateView({
       return;
     }
 
-    onPublish({
-      kind,
-      format,
-      workTitle: workTitle.trim() || format,
-      content: content.trim(),
-      portalId: portalId || undefined,
-      rating: kind === 'Critique' ? rating : undefined,
-      hasSpoiler,
-      image: selectedMedia?.type === 'image' ? selectedMedia.url : undefined,
-      video: selectedMedia?.type === 'video' ? selectedMedia.url : undefined,
-      quoteExcerpt: kind === 'Extrait LN' && quoteExcerpt.trim() ? quoteExcerpt.trim() : undefined,
-    });
+    setPublishing(true);
+    setMediaError('');
+    try {
+      await onPublish({
+        kind,
+        format,
+        workTitle: workTitle.trim() || format,
+        content: content.trim(),
+        portalId: portalId || undefined,
+        rating: kind === 'Critique' ? rating : undefined,
+        hasSpoiler,
+        mediaFile: selectedMedia?.file,
+        image: selectedMedia?.type === 'image' ? selectedMedia.url : undefined,
+        video: selectedMedia?.type === 'video' ? selectedMedia.url : undefined,
+        quoteExcerpt: kind === 'Extrait LN' && quoteExcerpt.trim() ? quoteExcerpt.trim() : undefined,
+      });
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'La publication n’a pas pu être enregistrée.');
+      return;
+    } finally {
+      setPublishing(false);
+    }
 
     if (editingDraftId) onDeleteDraft(editingDraftId);
     setEditingDraftId(null);
-    // The object URL remains available to the feed for this browser session.
+    if (selectedMedia) URL.revokeObjectURL(selectedMedia.url);
     setSelectedMedia(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     setContent('');
@@ -346,8 +358,8 @@ export function CreateView({
             <button type="button" onClick={handleSaveDraft} className="min-h-[44px] px-3 rounded-xl bg-[#181326] border border-white/[0.08] text-xs text-[#D8D0EA] inline-flex items-center gap-2">
               <FileText className="w-4 h-4" /> Brouillon
             </button>
-            <button type="submit" className="min-h-[44px] px-5 rounded-xl bg-gradient-to-r from-violet-600 to-pink-500 text-xs font-semibold text-white inline-flex items-center gap-2">
-              <Send className="w-4 h-4" /> Publier
+            <button type="submit" disabled={publishing} className="min-h-[44px] px-5 rounded-xl bg-gradient-to-r from-violet-600 to-pink-500 text-xs font-semibold text-white inline-flex items-center gap-2 disabled:cursor-wait disabled:opacity-60">
+              <Send className="w-4 h-4" /> {publishing ? 'Publication…' : 'Publier'}
             </button>
           </div>
         </form>

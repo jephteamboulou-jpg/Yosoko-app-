@@ -93,10 +93,7 @@ git push -u origin main
 
 ## Limite actuelle des médias et des données
 
-Cette version reste un prototype front-end avec des données de démonstration en mémoire.
-Les images et vidéos sélectionnées sont prévisualisées dans le navigateur et les nouvelles publications sont visibles dans la session courante. Elles ne sont pas encore téléversées vers un stockage serveur et ne sont pas partagées entre utilisateurs ; un rechargement de la page réinitialise les données de démonstration.
-
-Avant une ouverture publique, connecter une authentification et une base de données ainsi qu'un stockage média privé/public avec règles d'accès, limites de taille, contrôle de type MIME et modération.
+Les publications, commentaires, réponses, réactions, favoris, votes de sondage, Portails, membres, événements, participations et XP sont lus et écrits dans Supabase après l'application de la migration fournie. Les médias téléversés utilisent le bucket `post-media`; les éléments de travail, brouillons et conversations restent des données de démonstration locales.
 
 Les images de démonstration référencées dans les données ne sont pas incluses dans ce dépôt. Les avatars, couvertures et bannières utilisent donc leur rendu de remplacement local lorsqu’un fichier est introuvable. Les réponses affichées dans la messagerie après l’envoi sont également simulées et ne sont pas transmises à un autre compte.
 
@@ -107,8 +104,11 @@ L'application utilise maintenant Supabase Auth pour protéger l'accès à l'inte
 1. Utilise Node.js 22 LTS (la version exacte est indiquée dans `.nvmrc`) et installe les dépendances avec `npm ci`, qui respecte le fichier `package-lock.json` déjà versionné.
 2. Copie `.env.example` vers `.env.local`.
 3. Renseigne `VITE_SUPABASE_PUBLISHABLE_KEY` avec la clé **Publishable** du projet Supabase (Settings → API Keys). L'URL du projet est déjà renseignée.
-4. Redémarre Vite après avoir ajouté les variables.
+4. Applique `supabase/migrations/20261215000000_social_xp.sql` au projet (par exemple avec Supabase CLI : `supabase db push`).
+5. Redémarre Vite après avoir ajouté les variables.
 
 Ne place jamais une clé `service_role` ou une clé `sb_secret_...` dans le navigateur. Le fichier `.env.local` ne doit pas être envoyé sur GitHub.
 
-**État de cette étape :** l'authentification et la persistance de session sont branchées. Le contenu social et les conversations affichés dans l'interface restent encore des données de démonstration ; leur branchement aux tables Supabase est l'étape suivante.
+Les gains XP sont attribués par des fonctions SQL transactionnelles et une clé unique par action/utilisateur/Portail. Les réactions (J’aime compris) partagent une seule récompense d'engagement par publication; retirer puis remettre une réaction ne réattribue pas ces XP. Un utilisateur reçoit au plus une récompense de commentaire et une de réponse par publication. Les publications, créations de Portail, participations aux événements et premiers votes aux sondages de Portails ont également des clés de récompense uniques dans `portal_xp_events`.
+
+Le client navigateur n'utilise que la clé Publishable. Les mutations sensibles sont réalisées par des fonctions SQL `SECURITY DEFINER` qui vérifient `auth.uid()`; les tables sont protégées par RLS. Les profils, le flux et les Portails nécessitent la migration ci-dessus. La messagerie, les œuvres et les brouillons restent encore fictifs/locales; aucun stockage de conversations n'est inclus dans cette migration.

@@ -17,8 +17,8 @@ export function CommentsSheet({
 }: {
   post: FeedPost | null;
   onClose: () => void;
-  onAddComment: (postId: string, text: string) => void;
-  onAddReply: (postId: string, commentId: string, text: string) => void;
+  onAddComment: (postId: string, text: string) => Promise<void>;
+  onAddReply: (postId: string, commentId: string, text: string) => Promise<void>;
   onToggleCommentLike: (postId: string, commentId: string) => void;
   onToggleReplyLike: (postId: string, commentId: string, replyId: string) => void;
 }) {
@@ -28,11 +28,15 @@ export function CommentsSheet({
     author: string;
     handle: string;
   } | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState('');
   const inputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     setDraft('');
     setReplyTarget(null);
+    setSubmitError('');
+    setSubmitting(false);
   }, [post?.id]);
 
   if (!post) return null;
@@ -50,18 +54,26 @@ export function CommentsSheet({
     }, 30);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed) return;
 
-    if (replyTarget) {
-      onAddReply(post.id, replyTarget.commentId, trimmed);
-      setReplyTarget(null);
-    } else {
-      onAddComment(post.id, trimmed);
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      if (replyTarget) {
+        await onAddReply(post.id, replyTarget.commentId, trimmed);
+        setReplyTarget(null);
+      } else {
+        await onAddComment(post.id, trimmed);
+      }
+      setDraft('');
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'Le message n’a pas pu être envoyé.');
+    } finally {
+      setSubmitting(false);
     }
-    setDraft('');
   };
 
   return (
@@ -212,6 +224,7 @@ export function CommentsSheet({
             </div>
           ) : null}
 
+          {submitError ? <p role="alert" className="px-4 pt-3 text-xs text-rose-200">{submitError}</p> : null}
           <form onSubmit={handleSubmit} className="p-3 flex items-center gap-2">
             <input
               ref={inputRef}
@@ -227,11 +240,11 @@ export function CommentsSheet({
             />
             <button
               type="submit"
-              disabled={!draft.trim()}
+              disabled={!draft.trim() || submitting}
               className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-violet-600 to-pink-500 hover:from-violet-500 hover:to-pink-400 disabled:opacity-40 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-opacity"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>Envoyer</span>
+              <span>{submitting ? 'Envoi…' : 'Envoyer'}</span>
             </button>
           </form>
         </div>
