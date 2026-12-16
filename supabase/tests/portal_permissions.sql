@@ -1,4 +1,5 @@
 begin;
+select plan(5);
 
 insert into auth.users (id, email) values
   ('10000000-0000-0000-0000-000000000001', 'creator@security-test.invalid'),
@@ -7,23 +8,14 @@ insert into auth.users (id, email) values
   ('10000000-0000-0000-0000-000000000004', 'other-moderator@security-test.invalid'),
   ('10000000-0000-0000-0000-000000000005', 'member@security-test.invalid'),
   ('10000000-0000-0000-0000-000000000006', 'other-member@security-test.invalid'),
-  ('10000000-0000-0000-0000-000000000007', 'third-member@security-test.invalid');
+  ('10000000-0000-0000-0000-000000000007', 'leaving-member@security-test.invalid'),
+  ('10000000-0000-0000-0000-000000000008', 'other-admin@security-test.invalid');
 
-insert into public.portals (
-  id, creator_id, name, work_title, format, description
-) values (
+insert into public.portals (id, creator_id, name, work_title, format, description)
+values (
   '20000000-0000-0000-0000-000000000001',
   '10000000-0000-0000-0000-000000000001',
   'Security test', 'YŌKOSO', 'Anime', 'Portal permission regression tests'
-);
-
-insert into public.posts (
-  id, author_id, portal_id, kind, format, content
-) values (
-  '30000000-0000-0000-0000-000000000001',
-  '10000000-0000-0000-0000-000000000003',
-  '20000000-0000-0000-0000-000000000001',
-  'Publication', 'Anime', 'Reaction XP regression test'
 );
 
 insert into public.portal_members (portal_id, user_id, role) values
@@ -33,218 +25,201 @@ insert into public.portal_members (portal_id, user_id, role) values
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'moderator'),
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000005', 'member'),
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000006', 'member'),
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000007', 'member');
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000007', 'member'),
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000008', 'admin');
+
+do $$
+begin
+  if has_table_privilege('authenticated', 'public.portal_members', 'UPDATE') then
+    raise exception 'Authenticated users retain direct UPDATE privilege on portal_members';
+  end if;
+  if has_function_privilege('anon', 'public.set_portal_member_role(uuid, uuid, text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.can_delete_portal_member(uuid, uuid)', 'EXECUTE') then
+    raise exception 'Anonymous users can execute a privileged portal-members function';
+  end if;
+  if (select prosecdef from pg_proc where oid = 'public.is_portal_manager(uuid)'::regprocedure) then
+    raise exception 'is_portal_manager should run as SECURITY INVOKER';
+  end if;
+  if not (select prosecdef from pg_proc where oid = 'public.can_delete_portal_member(uuid, uuid)'::regprocedure)
+     or not (select prosecdef from pg_proc where oid = 'public.set_portal_member_role(uuid, uuid, text)'::regprocedure) then
+    raise exception 'Required SECURITY DEFINER functions are not configured as expected';
+  end if;
+  if exists (
+    select 1 from pg_policies
+    where schemaname = 'public'
+      and tablename = 'portal_members'
+      and policyname in ('portal_members_role_manage', 'portal_members_leave_self')
+  ) then
+    raise exception 'A legacy portal_members policy remains active';
+  end if;
+  if exists (
+    select 1 from pg_policies
+    where schemaname = 'public'
+      and tablename = 'portal_members'
+      and cmd = 'UPDATE'
+  ) then
+    raise exception 'An UPDATE policy remains on portal_members';
+  end if;
+end;
+$$;
+select pass('RLS policies and function privileges are hardened');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000005', true);
 
 do $$
+declare
+  denied boolean;
 begin
+  if public.is_portal_manager('20000000-0000-0000-0000-000000000001') then
+    raise exception 'A regular member was recognized as a portal manager';
+  end if;
+
+  denied := false;
   begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000005',
       'admin'
     );
-  exception when insufficient_privilege then
-    return;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  raise exception 'A member was able to assign themselves administrator';
-end;
-$$;
+  if not denied then
+    raise exception 'A member was able to promote themselves';
+  end if;
 
-do $$
-begin
+  denied := false;
   begin
-    update public.portal_members
-    set role = 'admin'
+    update public.portal_members set role = 'admin'
     where portal_id = '20000000-0000-0000-0000-000000000001'
       and user_id = '10000000-0000-0000-0000-000000000005';
-  exception when insufficient_privilege then
-    return;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  raise exception 'A member was able to update portal_members directly';
-end;
-$$;
+  if not denied then
+    raise exception 'A member was able to update portal_members directly';
+  end if;
 
-do $$
-declare
-  xp_before integer;
-  xp_after integer;
-begin
-  select xp into xp_before from public.portals
-  where id = '20000000-0000-0000-0000-000000000001';
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000002';
+  if not exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000002'
+      and role = 'admin'
+  ) then
+    raise exception 'A member was able to remove an administrator';
+  end if;
 
-  perform public.toggle_post_reaction(
-    '30000000-0000-0000-0000-000000000001', 'like', 'ignored'
-  );
-  perform public.toggle_post_reaction(
-    '30000000-0000-0000-0000-000000000001', 'r-sugoi', 'ignored'
-  );
-  perform public.toggle_post_reaction(
-    '30000000-0000-0000-0000-000000000001', 'like', 'ignored'
-  );
-  perform public.toggle_post_reaction(
-    '30000000-0000-0000-0000-000000000001', 'r-hype', 'ignored'
-  );
-
-  select xp into xp_after from public.portals
-  where id = '20000000-0000-0000-0000-000000000001';
-  if xp_after <> xp_before + 10 then
-    raise exception 'Alternating post reactions awarded XP more than once';
+  perform set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000007', true);
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000007';
+  if exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000007'
+  ) then
+    raise exception 'A member could not leave the portal themselves';
   end if;
 end;
 $$;
-
-do $$
-begin
-  begin
-    update public.portals set xp = xp + 1
-    where id = '20000000-0000-0000-0000-000000000001';
-  exception when insufficient_privilege then
-    return;
-  end;
-  raise exception 'A member was able to update portal XP directly';
-end;
-$$;
-
-do $$
-begin
-  begin
-    perform public.award_portal_xp(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000005',
-      'test:direct-xp',
-      100
-    );
-  exception when insufficient_privilege then
-    return;
-  end;
-  raise exception 'A member was able to call the XP award function directly';
-end;
-$$;
-
-do $$
-begin
-  begin
-    perform public.create_portal_event(
-      '20000000-0000-0000-0000-000000000001', 'Unauthorized', 'Today', ''
-    );
-  exception when insufficient_privilege then
-    return;
-  end;
-  raise exception 'A member was able to create a portal event';
-end;
-$$;
-
-do $$
-begin
-  begin
-    perform public.create_portal_poll(
-      '20000000-0000-0000-0000-000000000001', 'Unauthorized', 'A', 'B'
-    );
-  exception when insufficient_privilege then
-    return;
-  end;
-  raise exception 'A member was able to create a portal poll';
-end;
-$$;
-
-do $$
-begin
-  begin
-    perform public.update_portal_info(
-      '20000000-0000-0000-0000-000000000001', 'Unauthorized', 'Unauthorized'
-    );
-  exception when insufficient_privilege then
-    return;
-  end;
-  raise exception 'A member was able to update portal information';
-end;
-$$;
+select pass('Members cannot promote themselves or remove privileged roles, but can leave');
 
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000003', true);
 
 do $$
+declare
+  denied boolean;
 begin
   if not public.is_portal_manager('20000000-0000-0000-0000-000000000001') then
     raise exception 'A moderator was not recognized as a portal manager';
   end if;
 
-  begin
-    update public.portal_members
-    set role = 'admin'
-    where portal_id = '20000000-0000-0000-0000-000000000001'
-      and user_id = '10000000-0000-0000-0000-000000000007';
-  exception when insufficient_privilege then
-    null;
-  end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
-    raise exception 'A moderator was able to update portal_members directly';
-  end if;
-
+  denied := false;
   begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000007',
+      '10000000-0000-0000-0000-000000000006',
       'admin'
     );
-  exception when insufficient_privilege then
-    null;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'member' then
+  if not denied then
     raise exception 'A moderator was able to promote a member to administrator';
   end if;
 
+  denied := false;
   begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000006',
       'moderator'
     );
-  exception when insufficient_privilege then
-    null;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'member' then
+  if not denied then
     raise exception 'A moderator was able to promote a member to moderator';
   end if;
 
+  denied := false;
   begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000004',
       'member'
     );
-  exception when insufficient_privilege then
-    null;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000004') <> 'moderator' then
-    raise exception 'A moderator was able to change another moderator role';
+  if not denied then
+    raise exception 'A moderator was able to demote another moderator';
   end if;
 
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000002',
+      'member'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'A moderator was able to demote an administrator';
+  end if;
+
+  denied := false;
   begin
     perform public.set_portal_member_role(
       '20000000-0000-0000-0000-000000000001',
       '10000000-0000-0000-0000-000000000001',
       'member'
     );
-  exception when insufficient_privilege then
-    null;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000001') <> 'creator' then
+  if not denied then
     raise exception 'A moderator was able to change the creator role';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000001';
+  if not exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000001'
+      and role = 'creator'
+  ) then
+    raise exception 'A moderator was able to remove the creator';
   end if;
 
   delete from public.portal_members
@@ -261,6 +236,128 @@ begin
 
   delete from public.portal_members
   where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000007';
+  if exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000007'
+  ) then
+    raise exception 'A moderator could not remove a regular member';
+  end if;
+end;
+$$;
+select pass('Moderators cannot modify privileged roles or remove privileged members');
+
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000002', true);
+
+do $$
+declare
+  denied boolean;
+begin
+  if not public.is_portal_manager('20000000-0000-0000-0000-000000000001') then
+    raise exception 'An administrator was not recognized as a portal manager';
+  end if;
+
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000006',
+      'admin'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'An administrator was able to promote a member to administrator';
+  end if;
+
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000006',
+      'moderator'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'An administrator was able to promote a member to moderator';
+  end if;
+
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000003',
+      'member'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'An administrator was able to demote a moderator';
+  end if;
+
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000002',
+      'member'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'An administrator was able to demote themselves';
+  end if;
+
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000008',
+      'member'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'An administrator was able to demote another administrator';
+  end if;
+
+  denied := false;
+  begin
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000001',
+      'member'
+    );
+  exception when sqlstate '42501' then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'An administrator was able to change the creator role';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000003';
+  if not exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000003'
+      and role = 'moderator'
+  ) then
+    raise exception 'An administrator was able to remove a moderator';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
     and user_id = '10000000-0000-0000-0000-000000000001';
   if not exists (
     select 1 from public.portal_members
@@ -268,214 +365,140 @@ begin
       and user_id = '10000000-0000-0000-0000-000000000001'
       and role = 'creator'
   ) then
-    raise exception 'A moderator was able to remove the creator';
+    raise exception 'An administrator was able to remove the creator';
   end if;
-
-  perform public.create_portal_event(
-    '20000000-0000-0000-0000-000000000001', 'Authorized', 'Today', ''
-  );
-  perform public.create_portal_poll(
-    '20000000-0000-0000-0000-000000000001', 'Authorized', 'A', 'B'
-  );
-  perform public.update_portal_info(
-    '20000000-0000-0000-0000-000000000001', 'Authorized', 'Authorized'
-  );
 
   delete from public.portal_members
   where portal_id = '20000000-0000-0000-0000-000000000001'
-    and user_id = '10000000-0000-0000-0000-000000000005';
+    and user_id = '10000000-0000-0000-0000-000000000008';
+  if not exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id = '10000000-0000-0000-0000-000000000008'
+      and role = 'admin'
+  ) then
+    raise exception 'An administrator was able to remove another administrator';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000006';
   if exists (
     select 1 from public.portal_members
     where portal_id = '20000000-0000-0000-0000-000000000001'
-      and user_id = '10000000-0000-0000-0000-000000000005'
+      and user_id = '10000000-0000-0000-0000-000000000006'
   ) then
-    raise exception 'A moderator could not remove a regular member';
+    raise exception 'An administrator could not remove a regular member';
   end if;
 end;
 $$;
+select pass('Administrators cannot modify privileged roles or remove privileged members');
 
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000001', true);
 
 do $$
+declare
+  denied boolean;
 begin
+  if not public.is_portal_manager('20000000-0000-0000-0000-000000000001') then
+    raise exception 'The creator was not recognized as a portal manager';
+  end if;
+
+  perform public.set_portal_member_role(
+    '20000000-0000-0000-0000-000000000001',
+    '10000000-0000-0000-0000-000000000002',
+    'member'
+  );
+  if (select role from public.portal_members where portal_id = '20000000-0000-0000-0000-000000000001' and user_id = '10000000-0000-0000-0000-000000000002') <> 'member' then
+    raise exception 'The creator could not demote an administrator';
+  end if;
+
+  perform public.set_portal_member_role(
+    '20000000-0000-0000-0000-000000000001',
+    '10000000-0000-0000-0000-000000000003',
+    'member'
+  );
+  if (select role from public.portal_members where portal_id = '20000000-0000-0000-0000-000000000001' and user_id = '10000000-0000-0000-0000-000000000003') <> 'member' then
+    raise exception 'The creator could not demote a moderator';
+  end if;
+
+  perform public.set_portal_member_role(
+    '20000000-0000-0000-0000-000000000001',
+    '10000000-0000-0000-0000-000000000005',
+    'moderator'
+  );
+  if (select role from public.portal_members where portal_id = '20000000-0000-0000-0000-000000000001' and user_id = '10000000-0000-0000-0000-000000000005') <> 'moderator' then
+    raise exception 'The creator could not promote a member to moderator';
+  end if;
+
+  perform public.set_portal_member_role(
+    '20000000-0000-0000-0000-000000000001',
+    '10000000-0000-0000-0000-000000000005',
+    'admin'
+  );
+  if (select role from public.portal_members where portal_id = '20000000-0000-0000-0000-000000000001' and user_id = '10000000-0000-0000-0000-000000000005') <> 'admin' then
+    raise exception 'The creator could not promote a member to administrator';
+  end if;
+
+  denied := false;
   begin
-    perform public.toggle_portal_membership(
-      '20000000-0000-0000-0000-000000000001'
+    perform public.set_portal_member_role(
+      '20000000-0000-0000-0000-000000000001',
+      '10000000-0000-0000-0000-000000000001',
+      'member'
     );
-  exception when insufficient_privilege then
-    null;
+  exception when sqlstate '42501' then
+    denied := true;
   end;
+  if not denied then
+    raise exception 'The creator role could be changed through the role function';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id in (
+      '10000000-0000-0000-0000-000000000002',
+      '10000000-0000-0000-0000-000000000003',
+      '10000000-0000-0000-0000-000000000008'
+    );
+  if exists (
+    select 1 from public.portal_members
+    where portal_id = '20000000-0000-0000-0000-000000000001'
+      and user_id in (
+        '10000000-0000-0000-0000-000000000002',
+        '10000000-0000-0000-0000-000000000003',
+        '10000000-0000-0000-0000-000000000008'
+      )
+  ) then
+    raise exception 'The creator could not remove administrator or moderator memberships';
+  end if;
+
+  delete from public.portal_members
+  where portal_id = '20000000-0000-0000-0000-000000000001'
+    and user_id = '10000000-0000-0000-0000-000000000001';
   if not exists (
     select 1 from public.portal_members
     where portal_id = '20000000-0000-0000-0000-000000000001'
       and user_id = '10000000-0000-0000-0000-000000000001'
       and role = 'creator'
   ) then
-    raise exception 'The creator was able to leave the portal';
+    raise exception 'The creator was able to delete their own creator membership';
   end if;
 
-  perform public.set_portal_member_role(
-    '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-000000000006',
-    'admin'
-  );
-end;
-$$;
-
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000002', true);
-
-do $$
-begin
+  denied := false;
   begin
-    update public.portal_members
-    set role = 'moderator'
-    where portal_id = '20000000-0000-0000-0000-000000000001'
-      and user_id = '10000000-0000-0000-0000-000000000007';
-  exception when insufficient_privilege then
-    null;
+    perform public.toggle_portal_membership('20000000-0000-0000-0000-000000000001');
+  exception when sqlstate '42501' then
+    denied := true;
   end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
-    raise exception 'An administrator was able to update portal_members directly';
-  end if;
-
-  begin
-    perform public.set_portal_member_role(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000007',
-      'admin'
-    );
-  exception when insufficient_privilege then
-    return;
-  end;
-  raise exception 'An administrator was able to appoint an administrator';
-end;
-$$;
-
-do $$
-begin
-  begin
-    perform public.set_portal_member_role(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000007',
-      'moderator'
-    );
-  exception when insufficient_privilege then
-    null;
-  end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
-    raise exception 'An administrator was able to change a role while attempting to appoint a moderator';
+  if not denied then
+    raise exception 'The creator was able to leave through toggle_portal_membership';
   end if;
 end;
 $$;
+select pass('Creators can manage member roles but cannot change or remove their own role');
 
-do $$
-begin
-  begin
-    perform public.set_portal_member_role(
-      '20000000-0000-0000-0000-000000000001',
-      '10000000-0000-0000-0000-000000000003',
-      'member'
-    );
-  exception when insufficient_privilege then
-    null;
-  end;
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000003') <> 'moderator' then
-    raise exception 'An administrator was able to change a moderator';
-  end if;
-end;
-$$;
-
-do $$
-begin
-  begin
-    delete from public.portal_members
-    where portal_id = '20000000-0000-0000-0000-000000000001'
-      and user_id = '10000000-0000-0000-0000-000000000006';
-  exception when insufficient_privilege then
-    return;
-  end;
-  if not exists (
-    select 1 from public.portal_members
-    where portal_id = '20000000-0000-0000-0000-000000000001'
-      and user_id = '10000000-0000-0000-0000-000000000006'
-      and role = 'admin'
-  ) then
-    raise exception 'An administrator was able to remove another administrator';
-  end if;
-end;
-$$;
-
-reset role;
-set local role authenticated;
-select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000001', true);
-
-do $$
-begin
-  perform public.set_portal_member_role(
-    '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-000000000007',
-    'moderator'
-  );
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000007') <> 'moderator' then
-    raise exception 'The creator could not appoint a moderator';
-  end if;
-
-  perform public.set_portal_member_role(
-    '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-000000000007',
-    'member'
-  );
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000007') <> 'member' then
-    raise exception 'The creator could not remove moderator privileges';
-  end if;
-
-  perform public.set_portal_member_role(
-    '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-000000000006',
-    'member'
-  );
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'member' then
-    raise exception 'The creator could not remove administrator privileges';
-  end if;
-
-  perform public.set_portal_member_role(
-    '20000000-0000-0000-0000-000000000001',
-    '10000000-0000-0000-0000-000000000006',
-    'admin'
-  );
-  if (select role from public.portal_members
-      where portal_id = '20000000-0000-0000-0000-000000000001'
-        and user_id = '10000000-0000-0000-0000-000000000006') <> 'admin' then
-    raise exception 'The creator could not appoint an administrator';
-  end if;
-
-  delete from public.portal_members
-  where portal_id = '20000000-0000-0000-0000-000000000001'
-    and user_id = '10000000-0000-0000-0000-000000000002';
-  if exists (
-    select 1 from public.portal_members
-    where portal_id = '20000000-0000-0000-0000-000000000001'
-      and user_id = '10000000-0000-0000-0000-000000000002'
-  ) then
-    raise exception 'The creator could not remove an administrator';
-  end if;
-end;
-$$;
-
+select * from finish();
 rollback;

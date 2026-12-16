@@ -2,8 +2,7 @@ create or replace function public.is_portal_manager(p_portal_id uuid)
 returns boolean
 language sql
 stable
-security definer
-set search_path = pg_catalog, public
+security invoker
 as $$
   select exists (
     select 1
@@ -22,6 +21,8 @@ as $$
   );
 $$;
 
+-- A definer is required here because this function is used by a DELETE policy
+-- on portal_members and must inspect that same RLS-protected table.
 create or replace function public.can_delete_portal_member(
   p_portal_id uuid,
   p_target_user_id uuid
@@ -39,6 +40,7 @@ as $$
       on target.portal_id = p.id
      and target.user_id = p_target_user_id
     where p.id = p_portal_id
+      and auth.uid() is not null
       and p_target_user_id <> p.creator_id
       and target.role <> 'creator'
       and (
@@ -58,6 +60,7 @@ as $$
   );
 $$;
 
+-- A definer is required because authenticated users cannot update portal_members directly.
 create or replace function public.set_portal_member_role(
   p_portal_id uuid,
   p_user_id uuid,
@@ -129,6 +132,8 @@ end;
 $$;
 
 drop policy if exists "Managers delete portal members" on public.portal_members;
+drop policy if exists "portal_members_role_manage" on public.portal_members;
+drop policy if exists "portal_members_leave_self" on public.portal_members;
 create policy "Managers delete portal members"
 on public.portal_members
 for delete
