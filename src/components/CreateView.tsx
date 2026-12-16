@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Palette,
   Send,
+  Trash2,
   Video,
   X,
   EyeOff,
@@ -48,8 +49,11 @@ export function CreateView({
     video?: string;
     quoteExcerpt?: string;
   }) => Promise<void>;
-  onSaveDraft: (draft: Omit<DraftItem, 'id' | 'savedAt'>) => void;
-  onDeleteDraft: (id: string) => void;
+  onSaveDraft: (
+    draft: Omit<DraftItem, 'id' | 'savedAt'>,
+    draftId?: string
+  ) => Promise<void>;
+  onDeleteDraft: (id: string) => Promise<void>;
   onToast: (message: string) => void;
 }) {
   const [mode, setMode] = React.useState<CreateMode>('menu');
@@ -65,6 +69,9 @@ export function CreateView({
   const [justPublished, setJustPublished] = React.useState(false);
   const [mediaError, setMediaError] = React.useState('');
   const [publishing, setPublishing] = React.useState(false);
+  const [savingDraft, setSavingDraft] = React.useState(false);
+  const [deletingDraftId, setDeletingDraftId] = React.useState<string | null>(null);
+  const [draftError, setDraftError] = React.useState('');
   const [editingDraftId, setEditingDraftId] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const joinedPortals = portals.filter((portal) => portal.joined);
@@ -180,7 +187,17 @@ export function CreateView({
       setPublishing(false);
     }
 
-    if (editingDraftId) onDeleteDraft(editingDraftId);
+    if (editingDraftId) {
+      try {
+        await onDeleteDraft(editingDraftId);
+      } catch (error) {
+        setDraftError(
+          error instanceof Error
+            ? `Publication réussie, mais le brouillon n’a pas été supprimé : ${error.message}`
+            : 'Publication réussie, mais le brouillon n’a pas été supprimé.'
+        );
+      }
+    }
     setEditingDraftId(null);
     if (selectedMedia) URL.revokeObjectURL(selectedMedia.url);
     setSelectedMedia(null);
@@ -194,22 +211,38 @@ export function CreateView({
     setMode('menu');
   };
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!content.trim()) {
       onToast('Écris quelques mots avant d’enregistrer un brouillon.');
       return;
     }
-    onSaveDraft({
-      kind,
-      format,
-      workTitle: workTitle.trim() || 'Sans titre',
-      portalId: portalId || undefined,
-      content: content.trim(),
-    });
-    if (editingDraftId) onDeleteDraft(editingDraftId);
-    setEditingDraftId(null);
-    setContent('');
-    onToast('Brouillon enregistré localement uniquement, non synchronisé.');
+    if (selectedMedia) {
+      setDraftError('Les pièces jointes ne sont pas prises en charge dans les brouillons.');
+      return;
+    }
+    setSavingDraft(true);
+    setDraftError('');
+    try {
+      await onSaveDraft({
+        kind,
+        format,
+        workTitle: workTitle.trim(),
+        portalId: portalId || undefined,
+        content: content.trim(),
+        rating: kind === 'Critique' ? rating : undefined,
+        hasSpoiler,
+        quoteExcerpt: quoteExcerpt.trim() || undefined,
+      }, editingDraftId ?? undefined);
+      setEditingDraftId(null);
+      setContent('');
+      setQuoteExcerpt('');
+      setHasSpoiler(false);
+      onToast('Brouillon enregistré dans Supabase.');
+    } catch (error) {
+      setDraftError(error instanceof Error ? error.message : 'Le brouillon n’a pas pu être enregistré.');
+    } finally {
+      setSavingDraft(false);
+    }
   };
 
   const loadDraft = (draft: DraftItem) => {
@@ -218,7 +251,18 @@ export function CreateView({
     setWorkTitle(draft.workTitle);
     setPortalId(draft.portalId || '');
     setContent(draft.content);
-    setMode(draft.kind === 'Fanart' ? 'drawing' : draft.kind === 'Extrait LN' ? 'literature' : 'publication');
+    setRating(draft.rating ?? 5);
+    setHasSpoiler(draft.hasSpoiler ?? false);
+    setQuoteExcerpt(draft.quoteExcerpt ?? '');
+    setMode(
+      draft.kind === 'Vidéo'
+        ? 'video'
+        : draft.kind === 'Fanart'
+          ? 'drawing'
+          : draft.kind === 'Extrait LN'
+            ? 'literature'
+            : 'publication'
+    );
     setEditingDraftId(draft.id);
     onToast('Brouillon chargé.');
   };
@@ -227,9 +271,6 @@ export function CreateView({
 
   return (
     <div className="space-y-5">
-      <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
-        Les brouillons restent dans cette session et ne sont pas sauvegardés dans Supabase.
-      </p>
       <div>
         <h1 className="font-display text-xl sm:text-2xl font-bold text-white">
           Créer <span className="font-jp text-pink-300/85 text-base font-medium ml-1">創作</span>
@@ -244,6 +285,11 @@ export function CreateView({
           <CheckCircle2 className="w-5 h-5 text-sky-300" />
           Ta création a été publiée.
         </div>
+      ) : null}
+      {draftError ? (
+        <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/[0.08] px-3 py-2 text-xs text-rose-100">
+          {draftError}
+        </p>
       ) : null}
 
       {mode === 'menu' ? (
@@ -358,8 +404,8 @@ export function CreateView({
           </button>
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
-            <button type="button" onClick={handleSaveDraft} className="min-h-[44px] px-3 rounded-xl bg-[#181326] border border-white/[0.08] text-xs text-[#D8D0EA] inline-flex items-center gap-2">
-              <FileText className="w-4 h-4" /> Brouillon
+            <button type="button" disabled={savingDraft} onClick={() => void handleSaveDraft()} className="min-h-[44px] px-3 rounded-xl bg-[#181326] border border-white/[0.08] text-xs text-[#D8D0EA] inline-flex items-center gap-2 disabled:opacity-50">
+              <FileText className="w-4 h-4" /> {savingDraft ? 'Enregistrement…' : 'Brouillon'}
             </button>
             <button type="submit" disabled={publishing} className="min-h-[44px] px-5 rounded-xl bg-gradient-to-r from-violet-600 to-pink-500 text-xs font-semibold text-white inline-flex items-center gap-2 disabled:cursor-wait disabled:opacity-60">
               <Send className="w-4 h-4" /> {publishing ? 'Publication…' : 'Publier'}
@@ -368,8 +414,7 @@ export function CreateView({
         </form>
       )}
 
-      {drafts.length > 0 ? (
-        <section className="space-y-2">
+      <section className="space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">Brouillons</h2>
             <span className="text-xs text-[#8E85A8]">{drafts.length}</span>
@@ -377,14 +422,37 @@ export function CreateView({
           {drafts.map((draft) => (
             <div key={draft.id} className="rounded-xl bg-[#110D1B] border border-white/[0.07] p-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] text-[#8E85A8]">{draft.kind} · {draft.format}</p>
+                <p className="text-[11px] text-[#8E85A8]">{draft.kind} · {draft.format} · {draft.savedAt}</p>
                 <p className="text-sm text-[#E9E4F5] truncate">{draft.content}</p>
               </div>
-              <button type="button" onClick={() => loadDraft(draft)} className="shrink-0 min-h-[40px] px-3 rounded-lg bg-violet-500/20 text-xs text-violet-100">Reprendre</button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button type="button" onClick={() => loadDraft(draft)} className="min-h-[40px] px-3 rounded-lg bg-violet-500/20 text-xs text-violet-100">Reprendre</button>
+                <button
+                  type="button"
+                  disabled={deletingDraftId === draft.id}
+                  onClick={() => {
+                    setDeletingDraftId(draft.id);
+                    setDraftError('');
+                    void onDeleteDraft(draft.id)
+                      .catch((error: unknown) => setDraftError(
+                        error instanceof Error ? error.message : 'Le brouillon n’a pas pu être supprimé.'
+                      ))
+                      .finally(() => setDeletingDraftId(null));
+                  }}
+                  aria-label={`Supprimer le brouillon ${draft.workTitle || draft.kind}`}
+                  className="min-h-[40px] min-w-[40px] rounded-lg text-rose-200 hover:bg-rose-500/10 disabled:opacity-50"
+                >
+                  <Trash2 className="mx-auto h-4 w-4" />
+                </button>
+              </div>
             </div>
           ))}
-        </section>
-      ) : null}
+          {drafts.length === 0 ? (
+            <p className="rounded-xl bg-[#110D1B] border border-white/[0.07] p-4 text-xs text-[#8E85A8]">
+              Aucun brouillon enregistré.
+            </p>
+          ) : null}
+      </section>
     </div>
   );
 }

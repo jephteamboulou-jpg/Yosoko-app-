@@ -7,7 +7,7 @@ import {
   Search,
   User,
 } from 'lucide-react';
-import { NAV_TABS } from '../data/mockData';
+import { NAV_TABS } from '../data/appConfig';
 import { TabId, WorkItem } from '../types';
 import { AvatarBadge, ToriiIcon } from './ToriiMotif';
 

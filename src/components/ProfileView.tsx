@@ -185,12 +185,11 @@ export function ProfileView({
       {/* Sub-Tab: Ma Liste */}
       {subTab === 'list' ? (
         <section className="space-y-3">
-          <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
-            Œuvres et progression de démonstration : les changements ne sont pas sauvegardés.
-          </p>
           {watchlist.length === 0 ? (
             <div className="rounded-2xl bg-[#110D1B] border border-white/[0.07] p-6 text-center text-sm text-[#9B92B0]">
-              Ajoutez des anime, mangas ou webtoons depuis 発見 (Découvrir).
+              {works.length === 0
+                ? 'Le catalogue est vide. Votre bibliothèque apparaîtra ici après l’ajout d’œuvres.'
+                : 'Ajoutez des anime, mangas ou webtoons depuis 発見 (Découvrir).'}
             </div>
           ) : (
             watchlist.map((work) => {

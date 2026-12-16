@@ -1,5 +1,5 @@
 import React from 'react';
-import { IMAGES } from '../data/mockData';
+import { IMAGES } from '../data/appConfig';
 import { FeedPost, MediaFormat, TabId } from '../types';
 import { PostCard } from './PostCard';
 import { SafeArtwork, ToriiDivider, ToriiIcon } from './ToriiMotif';

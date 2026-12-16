@@ -3,7 +3,6 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   Check,
-  ChevronRight,
   Plus,
   Search,
   Sparkles,
@@ -11,7 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { IMAGES } from '../data/mockData';
+import { IMAGES } from '../data/appConfig';
 import { FeedPost, MediaFormat, Portal, PortalRole, WorkItem } from '../types';
 import { PortalDetailView } from './PortalDetailView';
 import { SafeArtwork, ToriiDivider, ToriiIcon } from './ToriiMotif';
@@ -204,9 +203,6 @@ export function DiscoverView({
 
   return (
     <div className="space-y-6">
-      <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
-        Le catalogue d’œuvres et la progression sont des données de démonstration locales, non synchronisées.
-      </p>
       {/* Search & Filter Header */}
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">
@@ -452,15 +448,17 @@ export function DiscoverView({
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-base font-semibold text-white">
-            Œuvres à la une
+            Catalogue des œuvres
           </h2>
-          <span className="text-xs text-violet-300/75 font-jp">今週のおすすめ</span>
+          <span className="text-xs text-[#8E85A8]">{works.length}</span>
         </div>
 
         {filteredWorks.length === 0 ? (
           <div className="rounded-2xl bg-[#110D1B] border border-white/[0.07] p-6 text-center">
             <p className="text-sm text-[#9B92B0]">
-              Aucune œuvre ne correspond à « {query} ».
+              {works.length === 0
+                ? 'Le catalogue est vide. Les œuvres apparaîtront ici lorsqu’il sera alimenté.'
+                : `Aucune œuvre ne correspond à « ${query} ».`}
             </p>
           </div>
         ) : (
@@ -499,34 +497,6 @@ export function DiscoverView({
             ))}
           </div>
         )}
-      </section>
-
-      {/* Weekly Ranking List */}
-      <section className="space-y-3">
-        <h2 className="font-display text-base font-semibold text-white">
-          Classement de la semaine
-        </h2>
-        <div className="rounded-2xl bg-[#110D1B] border border-white/[0.07] divide-y divide-white/[0.06]">
-          {works.map((work, idx) => (
-            <button
-              key={work.id}
-              type="button"
-              onClick={() => onSelectWork(work)}
-              className="w-full min-h-[64px] px-4 py-3 flex items-center gap-3.5 text-left hover:bg-white/[0.03] transition-colors first:rounded-t-2xl last:rounded-b-2xl"
-            >
-              <span className="font-mono text-sm font-semibold text-violet-300/85 w-6 tabular-nums shrink-0">
-                0{idx + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-white truncate">{work.title}</p>
-                <p className="text-xs text-[#8E85A8] truncate mt-0.5">
-                  {work.format} · {work.genres} · {work.rating} ★
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[#7C7394] shrink-0" />
-            </button>
-          ))}
-        </div>
       </section>
 
       {/* Create Portal Modal */}

@@ -172,6 +172,9 @@ export interface DraftItem {
   workTitle: string;
   content: string;
   portalId?: string;
+  rating?: number;
+  hasSpoiler?: boolean;
+  quoteExcerpt?: string;
   savedAt: string;
 }
 

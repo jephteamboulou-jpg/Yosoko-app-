@@ -12,13 +12,21 @@ import {
   MobileTopBar,
 } from './components/Navigation';
 import { ProfileView } from './components/ProfileView';
-import {
-  INITIAL_CONVERSATIONS,
-  INITIAL_DRAFTS,
-  INITIAL_PROFILE,
-  INITIAL_WORKS,
-} from './data/mockData';
 import { supabase } from './lib/supabase';
+import {
+  createOrGetConversation,
+  loadConversations,
+  markConversationRead,
+  searchMessageContacts,
+  sendPrivateMessage,
+} from './lib/messaging';
+import {
+  deleteDraft,
+  loadDrafts,
+  loadUserWorks,
+  saveDraft,
+  saveWorkProgress,
+} from './lib/userData';
 import {
   addPortalRule,
   createComment,
@@ -56,18 +64,28 @@ import {
   WorkItem,
 } from './types';
 
+const EMPTY_PROFILE: UserProfile = {
+  name: 'Membre YŌKOSO',
+  handle: '@membre',
+  bio: '',
+  favoriteWork: '',
+  avatar: '',
+  banner: '',
+  following: 0,
+  followers: 0,
+};
+
 export default function App() {
   const [activeTab, setActiveTab] = React.useState<TabId>('home');
-  const [profile, setProfile] = React.useState<UserProfile>(INITIAL_PROFILE);
+  const [profile, setProfile] = React.useState<UserProfile>(EMPTY_PROFILE);
   const [userId, setUserId] = React.useState<string | null>(null);
   const [posts, setPosts] = React.useState<FeedPost[]>([]);
   const [postCursor, setPostCursor] = React.useState<PostPageCursor | null>(null);
   const [loadingMorePosts, setLoadingMorePosts] = React.useState(false);
-  const [works, setWorks] = React.useState<WorkItem[]>(INITIAL_WORKS);
+  const [works, setWorks] = React.useState<WorkItem[]>([]);
   const [portals, setPortals] = React.useState<Portal[]>([]);
-  const [conversations, setConversations] =
-    React.useState<Conversation[]>(INITIAL_CONVERSATIONS);
-  const [drafts, setDrafts] = React.useState<DraftItem[]>(INITIAL_DRAFTS);
+  const [conversations, setConversations] = React.useState<Conversation[]>([]);
+  const [drafts, setDrafts] = React.useState<DraftItem[]>([]);
   const [selectedWork, setSelectedWork] = React.useState<WorkItem | null>(null);
   const [activePortalId, setActivePortalId] = React.useState<string | null>(null);
   const [activeCommentPostId, setActiveCommentPostId] = React.useState<string | null>(null);
@@ -76,7 +94,9 @@ export default function App() {
   const [showMotifs, setShowMotifs] = React.useState(true);
   const [toast, setToast] = React.useState<string | null>(null);
   const [socialLoading, setSocialLoading] = React.useState(true);
+  const [userDataLoading, setUserDataLoading] = React.useState(true);
   const [socialError, setSocialError] = React.useState<string | null>(null);
+  const [userDataError, setUserDataError] = React.useState<string | null>(null);
 
   const toastTimerRef = React.useRef<number | null>(null);
   const actionLocks = React.useRef(new Set<string>());
@@ -114,6 +134,7 @@ export default function App() {
     const load = async () => {
       if (!supabase) {
         setSocialLoading(false);
+        setUserDataLoading(false);
         setSocialError('Connexion Supabase indisponible : les fonctions sociales sont désactivées.');
         return;
       }
@@ -122,20 +143,46 @@ export default function App() {
         if (error) throw error;
         if (!data.user) throw new Error('Session utilisateur introuvable.');
         const nextProfile = await ensureProfile(data.user.id, data.user.email, data.user.user_metadata);
-        const nextSocial = await loadSocialData(data.user.id);
         if (!active) return;
         setUserId(data.user.id);
         setProfile(nextProfile);
-        setPosts(nextSocial.posts);
-        setPortals(nextSocial.portals);
-        setPostCursor(nextSocial.nextPostCursor);
-        setSocialError(null);
+        const [socialResult, worksResult, draftsResult, conversationsResult] =
+          await Promise.allSettled([
+            loadSocialData(data.user.id),
+            loadUserWorks(data.user.id),
+            loadDrafts(data.user.id),
+            loadConversations(data.user.id),
+          ]);
+        if (!active) return;
+        if (socialResult.status === 'fulfilled') {
+          setPosts(socialResult.value.posts);
+          setPortals(socialResult.value.portals);
+          setPostCursor(socialResult.value.nextPostCursor);
+          setSocialError(null);
+        } else {
+          const message = socialResult.reason instanceof Error
+            ? socialResult.reason.message
+            : 'Erreur de chargement des données sociales.';
+          setSocialError(`Chargement Supabase impossible : ${message}`);
+        }
+
+        const featureErrors: string[] = [];
+        if (worksResult.status === 'fulfilled') setWorks(worksResult.value);
+        else featureErrors.push(`Catalogue : ${worksResult.reason instanceof Error ? worksResult.reason.message : 'erreur inconnue'}`);
+        if (draftsResult.status === 'fulfilled') setDrafts(draftsResult.value);
+        else featureErrors.push(`Brouillons : ${draftsResult.reason instanceof Error ? draftsResult.reason.message : 'erreur inconnue'}`);
+        if (conversationsResult.status === 'fulfilled') setConversations(conversationsResult.value);
+        else featureErrors.push(`Messagerie : ${conversationsResult.reason instanceof Error ? conversationsResult.reason.message : 'erreur inconnue'}`);
+        setUserDataError(featureErrors.length ? featureErrors.join(' · ') : null);
       } catch (error) {
         if (!active) return;
         const message = error instanceof Error ? error.message : 'Erreur de chargement des données sociales.';
         setSocialError(`Chargement Supabase impossible : ${message}`);
       } finally {
-        if (active) setSocialLoading(false);
+        if (active) {
+          setSocialLoading(false);
+          setUserDataLoading(false);
+        }
       }
     };
     void load();
@@ -143,6 +190,33 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  React.useEffect(() => {
+    const db = supabase;
+    if (!db || !userId) return;
+    const channel = db
+      .channel(`private-messages-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'messages' },
+        () => {
+          void loadConversations(userId)
+            .then(setConversations)
+            .catch((error: unknown) => {
+              const message = error instanceof Error ? error.message : 'Erreur inconnue.';
+              setUserDataError(`Actualisation de la messagerie impossible : ${message}`);
+            });
+        }
+      )
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setUserDataError('La connexion Realtime à la messagerie a échoué.');
+        }
+      });
+    return () => {
+      void db.removeChannel(channel);
+    };
+  }, [userId]);
 
   const performSocialAction = async (lockKey: string, action: () => Promise<void>): Promise<boolean> => {
     if (!userId || actionLocks.current.has(lockKey)) return false;
@@ -367,19 +441,21 @@ export default function App() {
     });
   };
 
-  const handleSaveDraft = (draft: Omit<DraftItem, 'id' | 'savedAt'>) => {
-    setDrafts((prev) => [
-      {
-        ...draft,
-        id: `draft-${Date.now()}`,
-        savedAt: 'À l’instant',
-      },
-      ...prev,
-    ]);
+  const handleSaveDraft = async (
+    draft: Omit<DraftItem, 'id' | 'savedAt'>,
+    draftId?: string
+  ) => {
+    if (!userId) throw new Error('Session utilisateur introuvable.');
+    await saveDraft(userId, draft, draftId);
+    setDrafts(await loadDrafts(userId));
+    setUserDataError(null);
   };
 
-  const handleDeleteDraft = (id: string) => {
-    setDrafts((prev) => prev.filter((d) => d.id !== id));
+  const handleDeleteDraft = async (id: string) => {
+    if (!userId) throw new Error('Session utilisateur introuvable.');
+    await deleteDraft(userId, id);
+    setDrafts(await loadDrafts(userId));
+    setUserDataError(null);
   };
 
   const handleUpdateProfile = async (next: Partial<UserProfile>): Promise<UserProfile> => {
@@ -391,64 +467,69 @@ export default function App() {
     return updatedProfile;
   };
 
-  const handleToggleWatchlist = (workId: string) => {
-    setWorks((prev) =>
-      prev.map((w) => {
-        if (w.id !== workId) return w;
-        const next = !w.inWatchlist;
-        triggerToast(next
-          ? `${w.title} ajouté localement à Ma Liste (non synchronisé)`
-          : `${w.title} retiré localement de Ma Liste (non synchronisé)`);
-        const updated = { ...w, inWatchlist: next };
-        if (selectedWork?.id === workId) {
-          setSelectedWork(updated);
-        }
-        return updated;
-      })
-    );
+  const handleToggleWatchlist = async (workId: string) => {
+    if (!userId) return;
+    const work = works.find((item) => item.id === workId);
+    if (!work) return;
+    try {
+      await saveWorkProgress(userId, workId, work.currentUnits, !work.inWatchlist);
+      const updated = { ...work, inWatchlist: !work.inWatchlist };
+      setWorks((current) => current.map((item) => item.id === workId ? updated : item));
+      setSelectedWork((current) => current?.id === workId ? updated : current);
+      setUserDataError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur inconnue.';
+      setUserDataError(`Mise à jour de Ma Liste impossible : ${message}`);
+    }
   };
 
-  const handleIncrementWork = (workId: string) => {
-    setWorks((prev) =>
-      prev.map((w) => {
-        if (w.id !== workId) return w;
-        const nextUnits = Math.min(w.totalUnits, w.currentUnits + 1);
-        triggerToast('Progression modifiée localement, sans sauvegarde Supabase.');
-        return { ...w, currentUnits: nextUnits };
-      })
-    );
+  const handleIncrementWork = async (workId: string) => {
+    if (!userId) return;
+    const work = works.find((item) => item.id === workId);
+    if (!work) return;
+    const nextUnits = Math.min(work.totalUnits, work.currentUnits + 1);
+    try {
+      await saveWorkProgress(userId, workId, nextUnits, work.inWatchlist);
+      const updated = { ...work, currentUnits: nextUnits };
+      setWorks((current) => current.map((item) => item.id === workId ? updated : item));
+      setSelectedWork((current) => current?.id === workId ? updated : current);
+      setUserDataError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur inconnue.';
+      setUserDataError(`Mise à jour de la progression impossible : ${message}`);
+    }
   };
 
-  const handleMarkRead = (conversationId: string) => {
-    setConversations((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unread: 0 } : c))
-    );
+  const handleMarkRead = async (conversationId: string) => {
+    if (!userId) return;
+    try {
+      await markConversationRead(userId, conversationId);
+      setConversations(await loadConversations(userId));
+      setUserDataError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur inconnue.';
+      setUserDataError(`Mise à jour des messages non lus impossible : ${message}`);
+    }
   };
 
-  const handleSendMessage = (conversationId: string, text: string) => {
-    const now = new Date();
-    const timeLabel = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const handleSendMessage = async (conversationId: string, text: string) => {
+    if (!userId) throw new Error('Session utilisateur introuvable.');
+    await sendPrivateMessage(userId, conversationId, text);
+    setConversations(await loadConversations(userId));
+    setUserDataError(null);
+  };
 
-    setConversations((prev) =>
-      prev.map((conv) => {
-        if (conv.id !== conversationId) return conv;
-        return {
-          ...conv,
-          unread: 0,
-          lastTime: timeLabel,
-          messages: [
-            ...conv.messages,
-            {
-              id: `msg-${Date.now()}`,
-              sender: 'me',
-              text,
-              time: timeLabel,
-            },
-          ],
-        };
-      })
-    );
-    triggerToast('Message ajouté à la démonstration locale, non envoyé ni sauvegardé.');
+  const handleSearchContacts = async (query: string) => {
+    if (!userId) return [];
+    return searchMessageContacts(userId, query);
+  };
+
+  const handleCreateConversation = async (contactId: string) => {
+    if (!userId) throw new Error('Session utilisateur introuvable.');
+    const conversationId = await createOrGetConversation(userId, contactId);
+    setConversations(await loadConversations(userId));
+    setUserDataError(null);
+    return conversationId;
   };
 
   const handleShare = async () => {
@@ -518,6 +599,16 @@ export default function App() {
             {socialError ? (
               <p role="alert" className="mb-4 rounded-xl border border-rose-400/20 bg-rose-400/[0.08] px-3 py-2 text-xs text-rose-100">
                 {socialError} Vérifie que toutes les migrations du dossier <code>supabase/migrations</code> ont été appliquées.
+              </p>
+            ) : null}
+            {userDataLoading ? (
+              <p role="status" className="mb-4 rounded-xl border border-violet-300/15 bg-violet-400/[0.06] px-3 py-2 text-xs text-violet-100">
+                Chargement du catalogue, de la bibliothèque, des brouillons et des conversations…
+              </p>
+            ) : null}
+            {userDataError ? (
+              <p role="alert" className="mb-4 rounded-xl border border-rose-400/20 bg-rose-400/[0.08] px-3 py-2 text-xs text-rose-100">
+                {userDataError}
               </p>
             ) : null}
             <AnimatePresence mode="wait">
@@ -600,6 +691,9 @@ export default function App() {
                     conversations={conversations}
                     onSendMessage={handleSendMessage}
                     onMarkRead={handleMarkRead}
+                    onSearchContacts={handleSearchContacts}
+                    onCreateConversation={handleCreateConversation}
+                    loading={userDataLoading}
                   />
                 ) : null}
 

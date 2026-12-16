@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, Search, Send } from 'lucide-react';
+import { ArrowLeft, MessageSquarePlus, Search, Send } from 'lucide-react';
 import { Conversation } from '../types';
+import type { MessageContact } from '../lib/messaging';
 import { AvatarBadge, ToriiIcon } from './ToriiMotif';
 
 const QUICK_REACTIONS = ['最高！', 'J’adore !', 'Sans spoiler svp'];
@@ -9,22 +10,34 @@ export function MessagesView({
   conversations,
   onSendMessage,
   onMarkRead,
+  onSearchContacts,
+  onCreateConversation,
+  loading,
 }: {
   conversations: Conversation[];
-  onSendMessage: (conversationId: string, text: string) => void;
-  onMarkRead: (conversationId: string) => void;
+  onSendMessage: (conversationId: string, text: string) => Promise<void>;
+  onMarkRead: (conversationId: string) => Promise<void>;
+  onSearchContacts: (query: string) => Promise<MessageContact[]>;
+  onCreateConversation: (contactId: string) => Promise<string>;
+  loading: boolean;
 }) {
-  const [filter, setFilter] = React.useState<'Tous' | 'Directs' | 'Salons'>('Tous');
+  const [filter, setFilter] = React.useState<'Tous' | 'Directs'>('Tous');
   const [search, setSearch] = React.useState('');
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [messageInput, setMessageInput] = React.useState('');
+  const [showNewConversation, setShowNewConversation] = React.useState(false);
+  const [contactQuery, setContactQuery] = React.useState('');
+  const [contacts, setContacts] = React.useState<MessageContact[]>([]);
+  const [contactLoading, setContactLoading] = React.useState(false);
+  const [contactError, setContactError] = React.useState('');
+  const [messageError, setMessageError] = React.useState('');
+  const [sending, setSending] = React.useState(false);
 
   const filteredConversations = React.useMemo(() => {
     return conversations.filter((conv) => {
       const matchesTab =
         filter === 'Tous' ||
-        (filter === 'Directs' && !conv.isGroup) ||
-        (filter === 'Salons' && conv.isGroup);
+        (filter === 'Directs' && !conv.isGroup);
       const q = search.trim().toLowerCase();
       const matchesSearch =
         !q || conv.name.toLowerCase().includes(q) || conv.statusText.toLowerCase().includes(q);
@@ -38,16 +51,69 @@ export function MessagesView({
 
   const openConversation = (conv: Conversation) => {
     setSelectedId(conv.id);
-    if (conv.unread > 0) {
-      onMarkRead(conv.id);
+  };
+
+  React.useEffect(() => {
+    if (activeConversation?.unread) {
+      void onMarkRead(activeConversation.id);
+    }
+  }, [activeConversation?.id, activeConversation?.unread]);
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeConversation || !messageInput.trim() || sending) return;
+    setSending(true);
+    setMessageError('');
+    try {
+      await onSendMessage(activeConversation.id, messageInput.trim());
+      setMessageInput('');
+    } catch (error) {
+      setMessageError(error instanceof Error ? error.message : 'Le message n’a pas pu être envoyé.');
+    } finally {
+      setSending(false);
     }
   };
 
-  const handleSend = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeConversation || !messageInput.trim()) return;
-    onSendMessage(activeConversation.id, messageInput.trim());
-    setMessageInput('');
+  const handleSearchContacts = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setContactLoading(true);
+    setContactError('');
+    try {
+      setContacts(await onSearchContacts(contactQuery));
+    } catch (error) {
+      setContactError(error instanceof Error ? error.message : 'La recherche de membres a échoué.');
+    } finally {
+      setContactLoading(false);
+    }
+  };
+
+  const handleCreateConversation = async (contact: MessageContact) => {
+    setContactLoading(true);
+    setContactError('');
+    try {
+      const id = await onCreateConversation(contact.id);
+      setSelectedId(id);
+      setShowNewConversation(false);
+      setContactQuery('');
+      setContacts([]);
+    } catch (error) {
+      setContactError(error instanceof Error ? error.message : 'La conversation n’a pas pu être créée.');
+    } finally {
+      setContactLoading(false);
+    }
+  };
+
+  const handleQuickMessage = async (phrase: string) => {
+    if (!activeConversation || sending) return;
+    setMessageError('');
+    setSending(true);
+    try {
+      await onSendMessage(activeConversation.id, phrase);
+    } catch (error) {
+      setMessageError(error instanceof Error ? error.message : 'Le message n’a pas pu être envoyé.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -58,12 +124,18 @@ export function MessagesView({
           Messagerie{' '}
           <span className="font-jp text-sky-300/85 text-base font-medium ml-1">交流</span>
         </h1>
-        <span className="text-xs text-[#8E85A8]">Discussions &amp; Salons</span>
+        <button
+          type="button"
+          onClick={() => {
+            setShowNewConversation((open) => !open);
+            setContactError('');
+          }}
+          className="min-h-[40px] px-3 rounded-xl bg-violet-500/15 border border-violet-400/25 text-xs text-violet-100 inline-flex items-center gap-2"
+        >
+          <MessageSquarePlus className="w-4 h-4" />
+          Nouveau message
+        </button>
       </div>
-
-      <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
-        Démonstration uniquement : conversations fictives, messages temporaires, aucun envoi ni stockage Supabase.
-      </p>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
         {/* Conversation List Pane */}
@@ -72,6 +144,47 @@ export function MessagesView({
             activeConversation ? 'hidden md:block' : 'block'
           }`}
         >
+          {showNewConversation ? (
+            <section className="rounded-2xl bg-[#110D1B] border border-violet-400/20 p-3 space-y-3">
+              <h2 className="text-sm font-semibold text-white">Écrire à un membre</h2>
+              <form onSubmit={(event) => void handleSearchContacts(event)} className="flex gap-2">
+                <input
+                  type="search"
+                  value={contactQuery}
+                  onChange={(event) => setContactQuery(event.target.value)}
+                  placeholder="Nom ou identifiant"
+                  aria-label="Rechercher un membre"
+                  className="min-w-0 flex-1 min-h-[44px] px-3 rounded-xl bg-[#181326] border border-white/[0.08] text-sm text-white placeholder:text-[#7C7394]"
+                />
+                <button
+                  type="submit"
+                  disabled={!contactQuery.trim() || contactLoading}
+                  className="min-h-[44px] px-3 rounded-xl bg-violet-500/20 text-xs text-violet-100 disabled:opacity-50"
+                >
+                  {contactLoading ? 'Recherche…' : 'Rechercher'}
+                </button>
+              </form>
+              {contactError ? <p role="alert" className="text-xs text-rose-200">{contactError}</p> : null}
+              {contacts.map((contact) => (
+                <button
+                  key={contact.id}
+                  type="button"
+                  disabled={contactLoading}
+                  onClick={() => void handleCreateConversation(contact)}
+                  className="w-full min-h-[56px] px-3 rounded-xl bg-white/[0.03] hover:bg-violet-500/10 flex items-center justify-between text-left disabled:opacity-50"
+                >
+                  <span>
+                    <span className="block text-sm text-white">{contact.name}</span>
+                    <span className="block text-xs text-[#8E85A8]">{contact.handle}</span>
+                  </span>
+                  <MessageSquarePlus className="w-4 h-4 text-violet-200" />
+                </button>
+              ))}
+              {!contactLoading && contacts.length === 0 && contactQuery.trim() && !contactError ? (
+                <p className="text-xs text-[#8E85A8]">Aucun membre visible trouvé.</p>
+              ) : null}
+            </section>
+          ) : null}
           <div className="relative">
             <Search
               className="w-4 h-4 text-[#8E85A8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -87,7 +200,7 @@ export function MessagesView({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {(['Tous', 'Directs', 'Salons'] as const).map((tab) => (
+            {(['Tous', 'Directs'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -143,6 +256,18 @@ export function MessagesView({
                 </button>
               );
             })}
+            {!loading && filteredConversations.length === 0 ? (
+              <p className="p-5 text-center text-xs text-[#8E85A8]">
+                {conversations.length
+                  ? 'Aucune conversation ne correspond à cette recherche.'
+                  : 'Aucune conversation enregistrée. Écris à un membre pour commencer.'}
+              </p>
+            ) : null}
+            {loading && conversations.length === 0 ? (
+              <p role="status" className="p-5 text-center text-xs text-violet-200">
+                Chargement des conversations…
+              </p>
+            ) : null}
           </div>
         </section>
 
@@ -182,7 +307,11 @@ export function MessagesView({
 
               {/* Message History */}
               <div className="flex-1 p-4 space-y-3 overflow-y-auto bg-seigaiha">
-                {activeConversation.messages.map((msg) => {
+                {activeConversation.messages.length === 0 ? (
+                  <p className="h-full min-h-40 flex items-center justify-center text-center text-sm text-[#8E85A8]">
+                    Aucun message dans cette conversation.
+                  </p>
+                ) : activeConversation.messages.map((msg) => {
                   const isMe = msg.sender === 'me';
                   return (
                     <div
@@ -221,7 +350,8 @@ export function MessagesView({
                   <button
                     key={phrase}
                     type="button"
-                    onClick={() => onSendMessage(activeConversation.id, phrase)}
+                    disabled={sending}
+                    onClick={() => void handleQuickMessage(phrase)}
                     className="min-h-[36px] px-3 rounded-xl bg-[#181326] hover:bg-violet-500/25 border border-white/[0.07] text-xs text-violet-200 whitespace-nowrap shrink-0 transition-colors"
                   >
                     {phrase}
@@ -231,7 +361,7 @@ export function MessagesView({
 
               {/* Composer */}
               <form
-                onSubmit={handleSend}
+                onSubmit={(event) => void handleSend(event)}
                 className="p-3 bg-[#0D0A16] flex items-center gap-2"
               >
                 <input
@@ -243,13 +373,16 @@ export function MessagesView({
                 />
                 <button
                   type="submit"
-                  disabled={!messageInput.trim()}
+                  disabled={!messageInput.trim() || sending}
                   aria-label="Envoyer le message"
                   className="min-h-[44px] min-w-[44px] px-4 rounded-xl bg-gradient-to-r from-violet-600 to-pink-500 disabled:opacity-40 text-white flex items-center justify-center transition-opacity"
                 >
-                  <Send className="w-4 h-4" />
+                  {sending ? <span className="text-[10px]">…</span> : <Send className="w-4 h-4" />}
                 </button>
               </form>
+              {messageError ? (
+                <p role="alert" className="px-3 pb-3 text-xs text-rose-200">{messageError}</p>
+              ) : null}
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">

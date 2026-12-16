@@ -64,7 +64,7 @@ npm run preview
     ├── main.tsx
     ├── types.ts
     ├── data/
-    │   └── mockData.ts
+    │   └── appConfig.ts
     └── components/
         ├── AuthGate.tsx
         ├── CommentsSheet.tsx
@@ -93,22 +93,11 @@ git push -u origin main
 
 ## État réel des données
 
-Après application des migrations, les profils (nom, identifiant, bio et œuvre favorite), publications, commentaires/réponses, réactions, favoris, votes de sondage, Portails, membres, événements, participations et XP sont lus ou écrits dans Supabase. Les posts sont chargés par pages de 20 avec un curseur stable; les interactions et profils associés sont limités aux posts affichés. Les œuvres, leur progression et la liste de suivi, les brouillons, ainsi que les conversations initiales proviennent de `src/data/mockData.ts` et restent en mémoire côté navigateur. Les messages saisis ne sont pas envoyés ni persistés. L'interface le signale; aucun message de réponse fictif n'est généré. Les préférences du bouclier anti-spoilers et des motifs sont également locales.
+Aucun contenu fictif n'est injecté dans le catalogue. `catalog_works` est alimentée séparément par un opérateur; tant qu'elle est vide, Découvrir et Ma Liste affichent leur état vide. Les pièces jointes ne sont pas conservées dans les brouillons.
 
-Les Portails et leurs événements, membres et sondages sont encore chargés sans pagination. Les commentaires sont limités aux publications actuellement chargées, mais ne disposent pas encore d'une pagination indépendante. Les compteurs d'abonnés/abonnements et certaines images de démonstration ne sont pas persistés non plus.
+La migration `20261216110000_user_collections.sql` ajoute le catalogue, la progression/liste personnelle et les brouillons. Elle n'a pas été appliquée au projet Supabase de production. La messagerie réutilise `conversations`, `messages` et `conversation_reads`, avec leurs politiques RLS et leur publication Realtime déjà présentes dans le projet Supabase examiné. Les conversations supportées par ce schéma sont directes.
 
-Les images de démonstration référencées dans les données ne sont pas incluses dans ce dépôt. Les avatars, couvertures et bannières utilisent donc leur rendu de remplacement local lorsqu’un fichier est introuvable.
-
-### Plan technique pour une messagerie privée persistante
-
-Aucune table ni politique Supabase de messagerie n'existe dans les migrations actuelles. L'implémentation devra être additive et couvrir les éléments suivants avant d'activer l'envoi réel :
-
-1. Ajouter `conversations`, `conversation_participants` et `messages`, avec des clés étrangères, des contraintes d'intégrité et des index sur les participants et l'ordre chronologique des messages.
-2. Activer RLS sur les trois tables. Restreindre chaque lecture de conversation/message aux participants; n'autoriser l'insertion d'un message qu'à `auth.uid()` en tant qu'expéditeur et participant. Empêcher les clients de modifier les identités ou participants existants; gérer les créations et invitations via des fonctions `SECURITY DEFINER` minimales, à `search_path` fixé, avec contrôles d'autorisation explicites.
-3. Tenir un `last_read_at` par participant pour calculer les non-lus côté serveur. Exposer uniquement un résumé/count autorisé et mettre à jour le marqueur via une mutation vérifiant le participant.
-4. Pour les pièces jointes, utiliser un bucket privé, des chemins non devinables liés à la conversation et à l'utilisateur, des limites de taille/type, des politiques Storage vérifiant l'appartenance, et des URL signées à durée courte. Ne jamais rendre les médias privés accessibles par URL publique.
-5. Charger la liste et les messages par curseurs, puis éventuellement activer Realtime avec un filtrage serveur sur les conversations autorisées. Les notifications push nécessiteraient un service serveur distinct; commencer par les indicateurs non lus dans l'application.
-6. Ajouter des tests pgTAP pour les non-participants, les expéditeurs falsifiés, les invitations non autorisées, les mises à jour de lecture, les accès Storage et les cas de suppression; vérifier la migration avec Supabase local avant toute activation.
+Les préférences du bouclier anti-spoilers et des motifs restent locales. Les Portails et leurs événements, membres et sondages sont chargés sans pagination; les commentaires n'ont pas encore de pagination indépendante. Les compteurs d'abonnés/abonnements ne sont pas persistés par cette interface.
 
 Ne pas connecter l'interface actuelle à un faux RPC ni présenter les fixtures de démonstration comme des conversations réelles.
 
@@ -119,11 +108,11 @@ L'application utilise maintenant Supabase Auth pour protéger l'accès à l'inte
 1. Utilise Node.js 22 LTS (la version exacte est indiquée dans `.nvmrc`) et installe les dépendances avec `npm ci`, qui respecte le fichier `package-lock.json` déjà versionné.
 2. Copie `.env.example` vers `.env.local`.
 3. Renseigne `VITE_SUPABASE_PUBLISHABLE_KEY` avec la clé **Publishable** du projet Supabase (Settings → API Keys). L'URL du projet est déjà renseignée.
-4. Applique toutes les migrations versionnées au projet (par exemple avec Supabase CLI : `supabase db push`); teste-les d'abord en local avec `supabase test db`.
+4. Applique les migrations versionnées à un environnement de développement Supabase (par exemple `supabase db push`); teste-les d'abord en local avec `supabase test db`.
 5. Redémarre Vite après avoir ajouté les variables.
 
 Ne place jamais une clé `service_role` ou une clé `sb_secret_...` dans le navigateur. Le fichier `.env.local` ne doit pas être envoyé sur GitHub.
 
 Les gains XP sont attribués par des fonctions SQL transactionnelles et une clé unique par action/utilisateur/Portail. Les réactions (J’aime compris) partagent une seule récompense d'engagement par publication; retirer puis remettre une réaction ne réattribue pas ces XP. Un utilisateur reçoit au plus une récompense de commentaire et une de réponse par publication. Les publications, créations de Portail, participations aux événements et premiers votes aux sondages de Portails ont également des clés de récompense uniques dans `portal_xp_events`.
 
-Le client navigateur n'utilise que la clé Publishable. Les mutations sensibles sont réalisées par des fonctions SQL `SECURITY DEFINER` qui vérifient `auth.uid()`; les tables sont protégées par RLS. Les profils, le flux et les Portails nécessitent la migration ci-dessus. La messagerie, les œuvres et les brouillons restent encore fictifs/locales; aucun stockage de conversations n'est inclus dans cette migration.
+Le client navigateur n'utilise que la clé Publishable. Les mutations sociales existantes restent soumises à leurs politiques RLS et fonctions serveur. Les migrations SQL de ce dépôt doivent être comparées au schéma effectif avant application : le projet Supabase actuellement configuré expose certains modèles plus récents que ceux décrits par les anciennes migrations du dépôt.
