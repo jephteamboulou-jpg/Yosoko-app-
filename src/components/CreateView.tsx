@@ -209,7 +209,7 @@ export function CreateView({
     if (editingDraftId) onDeleteDraft(editingDraftId);
     setEditingDraftId(null);
     setContent('');
-    onToast('Brouillon enregistré.');
+    onToast('Brouillon enregistré localement uniquement, non synchronisé.');
   };
 
   const loadDraft = (draft: DraftItem) => {
@@ -227,6 +227,9 @@ export function CreateView({
 
   return (
     <div className="space-y-5">
+      <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
+        Les brouillons restent dans cette session et ne sont pas sauvegardés dans Supabase.
+      </p>
       <div>
         <h1 className="font-display text-xl sm:text-2xl font-bold text-white">
           Créer <span className="font-jp text-pink-300/85 text-base font-medium ml-1">創作</span>

@@ -204,6 +204,9 @@ export function DiscoverView({
 
   return (
     <div className="space-y-6">
+      <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
+        Le catalogue d’œuvres et la progression sont des données de démonstration locales, non synchronisées.
+      </p>
       {/* Search & Filter Header */}
       <section className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">

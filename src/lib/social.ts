@@ -102,20 +102,28 @@ export async function ensureProfile(
   return mapProfile(profile);
 }
 
-export async function updateProfile(userId: string, patch: Partial<UserProfile>): Promise<void> {
-  const { error } = await client()
+export async function updateProfile(
+  userId: string,
+  patch: Partial<UserProfile>
+): Promise<UserProfile> {
+  const db = client();
+  const values: Row = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.name !== undefined) values.display_name = patch.name;
+  if (patch.handle !== undefined) values.handle = patch.handle;
+  if (patch.bio !== undefined) values.bio = patch.bio;
+  if (patch.favoriteWork !== undefined) values.favorite_work = patch.favoriteWork;
+  if (patch.avatar !== undefined) values.avatar_url = patch.avatar;
+
+  const { data, error } = await db
     .from('profiles')
-    .update({
-      display_name: patch.name,
-      handle: patch.handle,
-      bio: patch.bio,
-      avatar_url: patch.avatar,
-      updated_at: new Date().toISOString(),
-    })
+    .update(values)
     .eq('id', userId)
-    .select('id')
+    .select('*')
     .single();
   if (error) throw new Error(error.message);
+  return mapProfile(data as Row);
 }
 
 function mapProfile(row: Row): UserProfile {
@@ -123,7 +131,7 @@ function mapProfile(row: Row): UserProfile {
     name: text(row.display_name, 'Membre YŌKOSO'),
     handle: text(row.handle, '@membre'),
     bio: text(row.bio),
-    favoriteWork: 'À découvrir',
+    favoriteWork: text(row.favorite_work, 'À découvrir'),
     avatar: text(row.avatar_url),
     banner: '',
     following: 0,
@@ -131,57 +139,135 @@ function mapProfile(row: Row): UserProfile {
   };
 }
 
-export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[]; portals: Portal[] }> {
+export interface PostPageCursor {
+  createdAt: string;
+  id: string;
+}
+
+const SOCIAL_POST_PAGE_SIZE = 20;
+
+export async function loadSocialData(
+  userId: string,
+  cursor?: PostPageCursor,
+  knownPortals?: Portal[]
+): Promise<{
+  posts: FeedPost[];
+  portals: Portal[];
+  nextPostCursor: PostPageCursor | null;
+}> {
   const db = client();
-  const [
-    portalData, memberData, ruleData, eventData, eventParticipationData, portalPollData,
-    portalOptionData, portalVoteData, postData, reactionData, favoriteData, commentData,
-    commentReactionData, postPollData, postOptionData, postVoteData, profileData,
-  ] = await Promise.all([
-    db.from('portals').select('*').order('created_at', { ascending: false }),
-    db.from('portal_members').select('*'),
-    db.from('portal_rules').select('*').order('created_at'),
-    db.from('portal_events').select('*').order('created_at', { ascending: false }),
-    db.from('portal_event_participations').select('*'),
-    db.from('portal_polls').select('*').order('created_at', { ascending: false }),
-    db.from('portal_poll_options').select('*').order('position'),
-    db.from('portal_poll_votes').select('*'),
-    db.from('posts').select('*').order('created_at', { ascending: false }),
-    db.from('post_reactions').select('*'),
-    db.from('post_favorites').select('*').eq('user_id', userId),
-    db.from('comments').select('*').order('created_at'),
-    db.from('comment_reactions').select('*'),
-    db.from('post_polls').select('*'),
-    db.from('post_poll_options').select('*').order('position'),
-    db.from('post_poll_votes').select('*'),
-    db.from('profiles').select('*'),
-  ]);
-  const datasets = [
-    portalData, memberData, ruleData, eventData, eventParticipationData, portalPollData,
-    portalOptionData, portalVoteData, postData, reactionData, favoriteData, commentData,
-    commentReactionData, postPollData, postOptionData, postVoteData, profileData,
-  ];
-  for (const dataset of datasets) {
-    if (dataset.error) throw new Error(dataset.error.message);
+  let postQuery = db
+    .from('posts')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(SOCIAL_POST_PAGE_SIZE + 1);
+  if (cursor) {
+    postQuery = postQuery.or(
+      `created_at.lt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.lt.${cursor.id})`
+    );
+  }
+  const { data: postData, error: postError } = await postQuery;
+  if (postError) throw new Error(postError.message);
+  const fetchedPosts = rows(postData);
+  const hasMorePosts = fetchedPosts.length > SOCIAL_POST_PAGE_SIZE;
+  const posts = fetchedPosts.slice(0, SOCIAL_POST_PAGE_SIZE);
+  const lastPost = posts[posts.length - 1];
+  const nextPostCursor = hasMorePosts && lastPost
+    ? { createdAt: text(lastPost.created_at), id: text(lastPost.id) }
+    : null;
+
+  let portalRows: Row[] = [];
+  let members: Row[] = [];
+  let rules: Row[] = [];
+  let events: Row[] = [];
+  let eventParticipations: Row[] = [];
+  let portalPolls: Row[] = [];
+  let portalOptions: Row[] = [];
+  let portalVotes: Row[] = [];
+  let cachedPortalViews = knownPortals;
+
+  if (!knownPortals) {
+    const [
+      portalData, memberData, ruleData, eventData, eventParticipationData,
+      portalPollData, portalOptionData, portalVoteData,
+    ] = await Promise.all([
+      db.from('portals').select('*').order('created_at', { ascending: false }),
+      db.from('portal_members').select('*'),
+      db.from('portal_rules').select('*').order('created_at'),
+      db.from('portal_events').select('*').order('created_at', { ascending: false }),
+      db.from('portal_event_participations').select('*'),
+      db.from('portal_polls').select('*').order('created_at', { ascending: false }),
+      db.from('portal_poll_options').select('*').order('position'),
+      db.from('portal_poll_votes').select('*'),
+    ]);
+    const portalDatasets = [
+      portalData, memberData, ruleData, eventData, eventParticipationData,
+      portalPollData, portalOptionData, portalVoteData,
+    ];
+    for (const dataset of portalDatasets) {
+      if (dataset.error) throw new Error(dataset.error.message);
+    }
+    portalRows = rows(portalData.data);
+    members = rows(memberData.data);
+    rules = rows(ruleData.data);
+    events = rows(eventData.data);
+    eventParticipations = rows(eventParticipationData.data);
+    portalPolls = rows(portalPollData.data);
+    portalOptions = rows(portalOptionData.data);
+    portalVotes = rows(portalVoteData.data);
   }
 
-  const portals = rows(portalData.data);
-  const members = rows(memberData.data);
-  const rules = rows(ruleData.data);
-  const events = rows(eventData.data);
-  const eventParticipations = rows(eventParticipationData.data);
-  const portalPolls = rows(portalPollData.data);
-  const portalOptions = rows(portalOptionData.data);
-  const portalVotes = rows(portalVoteData.data);
-  const posts = rows(postData.data);
-  const reactions = rows(reactionData.data);
-  const favorites = rows(favoriteData.data);
-  const comments = rows(commentData.data);
-  const commentReactions = rows(commentReactionData.data);
-  const postPolls = rows(postPollData.data);
-  const postOptions = rows(postOptionData.data);
-  const postVotes = rows(postVoteData.data);
-  const profiles = new Map(rows(profileData.data).map((profile) => [text(profile.id), profile]));
+  const postIds = posts.map((post) => text(post.id));
+  const postRelations = postIds.length
+    ? await Promise.all([
+      db.from('post_reactions').select('*').in('post_id', postIds),
+      db.from('post_favorites').select('*').eq('user_id', userId).in('post_id', postIds),
+      db.from('comments').select('*').in('post_id', postIds).order('created_at'),
+      db.from('post_polls').select('*').in('post_id', postIds),
+    ])
+    : null;
+  const [reactionData, favoriteData, commentData, postPollData] = postRelations ?? [];
+  const relationDatasets = postRelations ?? [];
+  for (const dataset of relationDatasets) {
+    if (dataset.error) throw new Error(dataset.error.message);
+  }
+  const reactions = rows(reactionData?.data);
+  const favorites = rows(favoriteData?.data);
+  const comments = rows(commentData?.data);
+  const postPolls = rows(postPollData?.data);
+
+  const commentIds = comments.map((comment) => text(comment.id));
+  const pollIds = postPolls.map((poll) => text(poll.id));
+  const [commentReactionData, postOptionData, postVoteData] = await Promise.all([
+    commentIds.length
+      ? db.from('comment_reactions').select('*').in('comment_id', commentIds)
+      : Promise.resolve(null),
+    pollIds.length
+      ? db.from('post_poll_options').select('*').in('poll_id', pollIds).order('position')
+      : Promise.resolve(null),
+    pollIds.length
+      ? db.from('post_poll_votes').select('*').in('poll_id', pollIds)
+      : Promise.resolve(null),
+  ]);
+  for (const dataset of [commentReactionData, postOptionData, postVoteData]) {
+    if (dataset?.error) throw new Error(dataset.error.message);
+  }
+  const commentReactions = rows(commentReactionData?.data);
+  const postOptions = rows(postOptionData?.data);
+  const postVotes = rows(postVoteData?.data);
+
+  const profileIds = [...new Set([
+    ...portalRows.map((portal) => text(portal.creator_id)),
+    ...members.map((member) => text(member.user_id)),
+    ...posts.map((post) => text(post.author_id)),
+    ...comments.map((comment) => text(comment.author_id)),
+  ].filter(Boolean))];
+  const profileData = profileIds.length
+    ? await db.from('profiles').select('*').in('id', profileIds)
+    : null;
+  if (profileData?.error) throw new Error(profileData.error.message);
+  const profiles = new Map(rows(profileData?.data).map((profile) => [text(profile.id), profile]));
 
   const mapMember = (member: Row): PortalMember => {
     const profile = profiles.get(text(member.user_id));
@@ -218,7 +304,7 @@ export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[
     };
   };
 
-  const portalView: Portal[] = portals.map((portal) => {
+  const portalView: Portal[] = cachedPortalViews ?? portalRows.map((portal) => {
     const portalId = text(portal.id);
     const portalMembers = members.filter((member) => member.portal_id === portalId);
     const creator = profiles.get(text(portal.creator_id));
@@ -352,7 +438,7 @@ export async function loadSocialData(userId: string): Promise<{ posts: FeedPost[
     };
   });
 
-  return { posts: postView, portals: portalView };
+  return { posts: postView, portals: portalView, nextPostCursor };
 }
 
 export async function createPost(

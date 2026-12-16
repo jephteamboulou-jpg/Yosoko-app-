@@ -41,7 +41,7 @@ export function ProfileView({
   showMotifs: boolean;
   revealedSpoilers: Record<string, boolean>;
   onRevealSpoiler: (postId: string) => void;
-  onUpdateProfile: (next: Partial<UserProfile>) => void;
+  onUpdateProfile: (next: Partial<UserProfile>) => Promise<UserProfile>;
   onIncrementWork: (workId: string) => void;
   onToggleSpoilerShield: () => void;
   onToggleMotifs: () => void;
@@ -59,20 +59,32 @@ export function ProfileView({
   const [draftName, setDraftName] = React.useState(profile.name);
   const [draftBio, setDraftBio] = React.useState(profile.bio);
   const [draftFav, setDraftFav] = React.useState(profile.favoriteWork);
+  const [savingProfile, setSavingProfile] = React.useState(false);
+  const [profileSaveError, setProfileSaveError] = React.useState('');
 
   const watchlist = works.filter((w) => w.inWatchlist);
   const myPortals = portals.filter((p) => p.joined);
   const myPosts = posts.filter((p) => p.authorHandle === profile.handle);
   const savedPosts = posts.filter((p) => p.bookmarked);
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateProfile({
-      name: draftName.trim() || profile.name,
-      bio: draftBio.trim() || profile.bio,
-      favoriteWork: draftFav.trim() || profile.favoriteWork,
-    });
-    setEditing(false);
+    setSavingProfile(true);
+    setProfileSaveError('');
+    try {
+      await onUpdateProfile({
+        name: draftName.trim() || profile.name,
+        bio: draftBio.trim(),
+        favoriteWork: draftFav.trim(),
+      });
+      setEditing(false);
+    } catch (error) {
+      setProfileSaveError(
+        error instanceof Error ? error.message : 'La mise à jour du profil a échoué.'
+      );
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   return (
@@ -102,6 +114,7 @@ export function ProfileView({
                 setDraftName(profile.name);
                 setDraftBio(profile.bio);
                 setDraftFav(profile.favoriteWork);
+                setProfileSaveError('');
                 setEditing(true);
               }}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1A1429] hover:bg-[#231B36] border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
@@ -172,6 +185,9 @@ export function ProfileView({
       {/* Sub-Tab: Ma Liste */}
       {subTab === 'list' ? (
         <section className="space-y-3">
+          <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
+            Œuvres et progression de démonstration : les changements ne sont pas sauvegardés.
+          </p>
           {watchlist.length === 0 ? (
             <div className="rounded-2xl bg-[#110D1B] border border-white/[0.07] p-6 text-center text-sm text-[#9B92B0]">
               Ajoutez des anime, mangas ou webtoons depuis 発見 (Découvrir).
@@ -434,6 +450,7 @@ export function ProfileView({
               </h2>
               <button
                 type="button"
+                disabled={savingProfile}
                 onClick={() => setEditing(false)}
                 aria-label="Fermer"
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-[#9B92B0] hover:text-white"
@@ -441,6 +458,12 @@ export function ProfileView({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {profileSaveError ? (
+              <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/[0.08] px-3 py-2 text-xs text-rose-100">
+                Échec de l’enregistrement : {profileSaveError}
+              </p>
+            ) : null}
 
             <div className="space-y-1.5">
               <label htmlFor="edit-name" className="block text-xs text-[#A9A0C2]">
@@ -483,9 +506,10 @@ export function ProfileView({
 
             <button
               type="submit"
+              disabled={savingProfile}
               className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-violet-600 to-pink-500 text-sm font-semibold text-white"
             >
-              Enregistrer
+              {savingProfile ? 'Enregistrement…' : 'Enregistrer'}
             </button>
           </form>
         </div>

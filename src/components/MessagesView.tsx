@@ -61,6 +61,10 @@ export function MessagesView({
         <span className="text-xs text-[#8E85A8]">Discussions &amp; Salons</span>
       </div>
 
+      <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/[0.07] px-3 py-2 text-xs text-amber-100">
+        Démonstration uniquement : conversations fictives, messages temporaires, aucun envoi ni stockage Supabase.
+      </p>
+
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
         {/* Conversation List Pane */}
         <section

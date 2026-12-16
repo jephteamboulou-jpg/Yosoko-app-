@@ -41,6 +41,7 @@ import {
   votePortalPoll,
   votePostPoll,
   deletePortalRule,
+  PostPageCursor,
 } from './lib/social';
 import {
   Conversation,
@@ -55,17 +56,13 @@ import {
   WorkItem,
 } from './types';
 
-const SIMULATED_REPLIES = [
-  'Bien reçu ! Tu me diras ce que tu penses du prochain chapitre.',
-  'Excellente remarque, j’ai hâte d’en discuter ce soir dans le salon !',
-  'Complètement d’accord avec toi, la direction artistique est sublime.',
-];
-
 export default function App() {
   const [activeTab, setActiveTab] = React.useState<TabId>('home');
   const [profile, setProfile] = React.useState<UserProfile>(INITIAL_PROFILE);
   const [userId, setUserId] = React.useState<string | null>(null);
   const [posts, setPosts] = React.useState<FeedPost[]>([]);
+  const [postCursor, setPostCursor] = React.useState<PostPageCursor | null>(null);
+  const [loadingMorePosts, setLoadingMorePosts] = React.useState(false);
   const [works, setWorks] = React.useState<WorkItem[]>(INITIAL_WORKS);
   const [portals, setPortals] = React.useState<Portal[]>([]);
   const [conversations, setConversations] =
@@ -109,6 +106,7 @@ export default function App() {
     const data = await loadSocialData(userId);
     setPosts(data.posts);
     setPortals(data.portals);
+    setPostCursor(data.nextPostCursor);
   }, [userId]);
 
   React.useEffect(() => {
@@ -130,6 +128,7 @@ export default function App() {
         setProfile(nextProfile);
         setPosts(nextSocial.posts);
         setPortals(nextSocial.portals);
+        setPostCursor(nextSocial.nextPostCursor);
         setSocialError(null);
       } catch (error) {
         if (!active) return;
@@ -169,6 +168,25 @@ export default function App() {
       setActivePortalId(null);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLoadMorePosts = async () => {
+    if (!userId || !postCursor || loadingMorePosts) return;
+    setLoadingMorePosts(true);
+    try {
+      const nextPage = await loadSocialData(userId, postCursor, portals);
+      setPosts((current) => {
+        const existingIds = new Set(current.map((post) => post.id));
+        return [...current, ...nextPage.posts.filter((post) => !existingIds.has(post.id))];
+      });
+      setPostCursor(nextPage.nextPostCursor);
+      setSocialError(null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur inconnue.';
+      setSocialError(`Chargement des publications impossible : ${message}`);
+    } finally {
+      setLoadingMorePosts(false);
+    }
   };
 
   const handleOpenPortal = (portalId: string) => {
@@ -364,13 +382,13 @@ export default function App() {
     setDrafts((prev) => prev.filter((d) => d.id !== id));
   };
 
-  const handleUpdateProfile = (next: Partial<UserProfile>) => {
-    if (!userId) return;
-    void performSocialAction('profile', async () => {
-      await updateProfile(userId, next);
-      setProfile((prev) => ({ ...prev, ...next }));
-      triggerToast('Profil mis à jour');
-    });
+  const handleUpdateProfile = async (next: Partial<UserProfile>): Promise<UserProfile> => {
+    if (!userId) throw new Error('Session utilisateur introuvable.');
+    const updatedProfile = await updateProfile(userId, next);
+    setProfile(updatedProfile);
+    setSocialError(null);
+    triggerToast('Profil mis à jour');
+    return updatedProfile;
   };
 
   const handleToggleWatchlist = (workId: string) => {
@@ -378,7 +396,9 @@ export default function App() {
       prev.map((w) => {
         if (w.id !== workId) return w;
         const next = !w.inWatchlist;
-        triggerToast(next ? `${w.title} ajouté à Ma Liste` : `${w.title} retiré de Ma Liste`);
+        triggerToast(next
+          ? `${w.title} ajouté localement à Ma Liste (non synchronisé)`
+          : `${w.title} retiré localement de Ma Liste (non synchronisé)`);
         const updated = { ...w, inWatchlist: next };
         if (selectedWork?.id === workId) {
           setSelectedWork(updated);
@@ -393,6 +413,7 @@ export default function App() {
       prev.map((w) => {
         if (w.id !== workId) return w;
         const nextUnits = Math.min(w.totalUnits, w.currentUnits + 1);
+        triggerToast('Progression modifiée localement, sans sauvegarde Supabase.');
         return { ...w, currentUnits: nextUnits };
       })
     );
@@ -427,28 +448,7 @@ export default function App() {
         };
       })
     );
-
-    window.setTimeout(() => {
-      const reply = SIMULATED_REPLIES[Math.floor(Math.random() * SIMULATED_REPLIES.length)];
-      setConversations((prev) =>
-        prev.map((conv) => {
-          if (conv.id !== conversationId) return conv;
-          return {
-            ...conv,
-            messages: [
-              ...conv.messages,
-              {
-                id: `reply-${Date.now()}`,
-                sender: 'other',
-                senderName: conv.isGroup ? 'Kaito_Reads' : undefined,
-                text: reply,
-                time: timeLabel,
-              },
-            ],
-          };
-        })
-      );
-    }, 650);
+    triggerToast('Message ajouté à la démonstration locale, non envoyé ni sauvegardé.');
   };
 
   const handleShare = async () => {
@@ -517,7 +517,7 @@ export default function App() {
             ) : null}
             {socialError ? (
               <p role="alert" className="mb-4 rounded-xl border border-rose-400/20 bg-rose-400/[0.08] px-3 py-2 text-xs text-rose-100">
-                {socialError} Applique la migration <code>supabase/migrations/20261215000000_social_xp.sql</code> si elle n’a pas encore été exécutée.
+                {socialError} Vérifie que toutes les migrations du dossier <code>supabase/migrations</code> ont été appliquées.
               </p>
             ) : null}
             <AnimatePresence mode="wait">
@@ -628,6 +628,16 @@ export default function App() {
                     onVotePoll={handleVotePoll}
                     onShare={handleShare}
                   />
+                ) : null}
+                {postCursor && ['home', 'discover', 'profile'].includes(activeTab) ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadMorePosts()}
+                    disabled={loadingMorePosts}
+                    className="w-full min-h-[48px] mt-5 rounded-xl border border-violet-400/25 bg-violet-500/10 text-sm font-semibold text-violet-100 hover:bg-violet-500/20 disabled:opacity-50"
+                  >
+                    {loadingMorePosts ? 'Chargement…' : 'Charger plus de publications'}
+                  </button>
                 ) : null}
               </motion.div>
             </AnimatePresence>
